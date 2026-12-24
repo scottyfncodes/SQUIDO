@@ -72,6 +72,7 @@ class Game {
   private set state(v: State) {
     this._state = v;
     this.uiRoot.dataset.state = v;
+    if (this.renderer) this.renderer.menuReef = v === 'title' || v === 'results';
   }
   private overlay: Overlay = null;
   private simInput: SimInput = { ax: 0, ay: 0, burst: false };

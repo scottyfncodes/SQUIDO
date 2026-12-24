@@ -108,13 +108,20 @@ export class Particles {
           ctx.beginPath();
           ctx.arc(sx, sy, s, 0, TAU);
           ctx.stroke();
+          // Light gathers in a bubble: a glint at the upper left, a soft crescent opposite.
+          ctx.fillStyle = rgba('#ffffff', 0.7 * Math.min(1, f * 2));
+          ctx.beginPath();
+          ctx.arc(sx - s * 0.38, sy - s * 0.4, Math.max(0.5, s * 0.17), 0, TAU);
+          ctx.fill();
+          ctx.strokeStyle = rgba('#ffffff', 0.3 * Math.min(1, f * 2));
+          ctx.beginPath();
+          ctx.arc(sx, sy, s * 0.72, 0.2, 1.4);
+          ctx.stroke();
           break;
         case PKind.Ink:
           ctx.globalCompositeOperation = 'source-over';
-          ctx.fillStyle = rgba(p.color, 0.35 * f);
-          ctx.beginPath();
-          ctx.arc(sx, sy, s, 0, TAU);
-          ctx.fill();
+          // Soft-edged, so a burst of ink reads as one cloud.
+          drawGlow(ctx, p.color, sx, sy, s * 2.1, 0.85 * f);
           break;
       }
     }

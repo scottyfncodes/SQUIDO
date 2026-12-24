@@ -8,7 +8,7 @@ Eat, grow, explore, evolve, adapt, survive. A hatchling octopus no bigger than a
 
 SQUIDO was called Jelli until the octopus became its star. The wordmark is HTML and CSS (`wordmark()` in `src/ui/screens.ts`): Fraunces at its heaviest with the SOFT axis turned up, letters set slightly out of line, a tentacle curling off the Q, and an O that is an eye which blinks and glances about. The icon (`public/icon.svg`, with PNGs rendered from it) is the octopus itself. Coral is for the octopus and anything you press; turquoise is for life and light.
 
-**Art direction.** The interface lives in the water: deep ocean ink surfaces lit along their top edge, a row of suckers crowning each panel, buttons that squish and spring back, and a reef underfoot on the title and results screens. The reef silhouettes (`src/assets/reef-back.svg`, `src/assets/reef-front.svg`), the share card (`public/og-card.jpg`) and the icon PNGs were made with GITCRAFT: modelled and unioned in VectorCraft, resized and exported in PhotoCraft.
+**Art direction.** The interface lives in the water: deep ocean ink surfaces lit along their top edge, a row of suckers crowning each panel, buttons that squish and spring back, and a lit reef underfoot on the title and results screens. The reef silhouettes that stand in for it without WebGL2 (`src/assets/reef-back.svg`, `src/assets/reef-front.svg`), the share card (`public/og-card.jpg`) and the icon PNGs were made with GITCRAFT: modelled and unioned in VectorCraft, resized and exported in PhotoCraft.
 
 Some identifiers keep the old name on purpose, because changing them would lose players' data or break continuity: the save key `jelli.save.v1`, the player species id `moon-jelli`, and the analytics app id `jelli`.
 
@@ -40,7 +40,8 @@ Some identifiers keep the old name on purpose, because changing them would lose 
 - **Living creatures:** schools scatter, shrimp dart behind coral where arms can't reach, krill, comb jellies and mirror squid are drawn to your light in the dark while glass squid flee it, and needlefins and lanternsharks patrol their own patch of water. The Lantern Whale, a gentle giant, sometimes crosses the upper ocean.
 - **Exploration:** glow pods lend their light (enough to reveal the Phantom), kelp thickets and anemone beds hide you from hunters, hydrothermal vents throw you upward, and seven landmarks each guard a treasure: the Sunken Galleon, the Kelp Cathedral, the Lantern Grove (light three of its pods), the Whale Fall (slip inside the ribs), the Drowned Gate (swim through it), the Vent Field (reach the roots of the tallest smoker) and the Crystal Heart. Landmarks move between dives; chevrons at the screen edge glint when one is near.
 - **Relics:** every treasure you recover becomes a relic. Carry two into each dive from Lineage: a longer or faster lash, more light, pearls drifting to you, better current riding, a quicker burst, or places glinting from further away.
-- **Adaptive quality:** if a device can't keep its frame rate, the foreground layer and caustics step down first, then the farthest scenery layer.
+- **Real light:** reefs, wrecks, ruins and the far ocean are lit surfaces. Sun, glow pods, vents and the octopus's own glow fall across every bump, crack and polyp, and depth hazes what is far away.
+- **Adaptive quality:** if a device can't keep its frame rate, the lit scene drops resolution in two steps, then gives way to a painted Canvas 2D ocean, which sheds its foreground and caustics, then its farthest layer. Devices without WebGL2 start on the painted ocean.
 - **Rare encounters:** a bioluminescent bloom that lights the water, a great migrating school, and the Lantern Whale.
 - **Field Guide:** species with depth ranges, habitat, behavior notes and first-seen dates, plus a Places tab with every landmark, its treasure and the rare encounters you have witnessed.
 
@@ -99,13 +100,14 @@ Add `?debug` to the URL to expose `window.squido` (also `window.jelli`, for olde
 | --- | --- | --- |
 | Content (data only) | `src/content/` | Species (with diet paths and behaviors), instinct paths, forms, stages, zones, landmarks, treasures, encounters, challenges and unlocks. Balancing lives here. |
 | Simulation | `src/sim/` | `world.ts` (entities, AI, tentacle hunting, spawning, contacts) and `rules.ts` (pure feeding and threat rules). No DOM. |
-| Rendering | `src/render/` | Canvas 2D renderer, biome palettes (`biomeArt.ts`), layered parallax scenery and caustics (`backdrop.ts`), features and landmarks (`places.ts`), procedural creature art, pooled particles, and glow sprites (no `shadowBlur`). |
+| Lit scene | `src/render/gl/` | WebGL2 canvas beneath the game canvas. Shapes are described as simple primitives (`relief.ts`), baked once into small height and normal maps, and lit in `shaders.ts`. `flora.ts` plants the reefs, `formations.ts` builds the distance, `setpieces.ts` the landmarks. One bake a frame at most, so nothing stalls. |
+| Rendering | `src/render/` | Canvas 2D renderer for everything alive and for the fallback ocean, frame-time governor (`governor.ts`), biome palettes (`biomeArt.ts`), layered parallax scenery and caustics (`backdrop.ts`), features and landmarks (`places.ts`), procedural creature art, pooled particles, and glow sprites (no `shadowBlur`). |
 | Progression | `src/core/progress.ts` | Run stats, discoveries, forms, glimpses, challenges, unlocks and the end-of-run mystery. |
 | Persistence | `src/persistence/save.ts` | Versioned localStorage save with full sanitizing, plus an in-memory fallback. |
 | UI | `src/ui/` | DOM screens over the canvas: title, HUD, pause, results, Field Guide, Lineage. |
 | Orchestration | `src/main.ts` | State machine, loop, input, audio, lifecycle (pause on blur/hide), and resize. |
 
-Stack: Vite + TypeScript + Canvas 2D. There's no game engine, because a hand-rolled loop keeps the bundle around 35 KB gzipped. Fonts (Fraunces, Outfit) are self-hosted via Fontsource. Deployed as a static site on Vercel.
+Stack: Vite + TypeScript, WebGL2 for the scenery and Canvas 2D for the life in it. There's no game engine or graphics library: all of the game's code is around 121 KB gzipped. Fonts (Fraunces, Outfit) are self-hosted via Fontsource. Deployed as a static site on Vercel.
 
 ## Analytics
 

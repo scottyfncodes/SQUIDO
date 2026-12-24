@@ -10,12 +10,16 @@ import { ARM_COUNT, armLength, drawOctopus, proceduralArms, type EyeMood, type O
 import { OctoRig } from './octorig';
 import type { OctoVariant } from '../content/octopus';
 import { Backdrop, coralPiece } from './backdrop';
-import { css, mixRGB, paletteAt, waterColor, type Palette } from './biomeArt';
-import { drawChest, drawShip } from './wreck';
+import { css, mixRGB, paletteAt, waterColor, type Palette, type RGB } from './biomeArt';
+import { drawChest, drawShip, drawShipLife } from './wreck';
 import { drawBloom, drawLandmark, drawPlumeShimmer, drawPod, drawShelter, drawTreasure, drawVent } from './places';
 import { TREASURES_BY_ID } from '../content/landmarks';
+import { Governor } from './governor';
 import { Particles } from './particles';
 import { POWERS, TITAN_SCALE } from '../content/powerups';
+import { drawForeground } from './gl/foreground';
+import { setPieces } from './gl/setpieces';
+import { Scene, type SceneLight } from './gl/scene';
 
 export interface JoystickView {
   active: boolean;
@@ -34,10 +38,24 @@ export const VIEW_SPAN = 135;
 /** The darkness is drawn at this fraction of screen resolution: soft edges, cheap fill. */
 const DARK_RES = 0.25;
 
+/**
+ * How sharply the lit scene is drawn, best first: pixels per CSS pixel. A device that can't hold
+ * its frame rate steps down this list, then off the end of it to the painted ocean.
+ */
+const SCENE_DENSITY = [1.5, 1, 0.7];
+
 /** The tint of the dark itself, which turns red in the Hadal Dream. */
-function darkColor(y: number): string {
+function darkColor(y: number): RGB {
   const k = clamp((y - 14000) / 2500, 0, 1);
-  return `${Math.round(lerp(2, 30, k))},${Math.round(lerp(4, 4, k))},${Math.round(lerp(18, 22, k))}`;
+  return [Math.round(lerp(2, 30, k)), 4, Math.round(lerp(18, 22, k))];
+}
+
+const LIGHT_RGB = new Map<string, RGB>();
+/** A light's colour, parsed once: half its own hue, half white, the way glow reads on stone. */
+function lightRGB(color: string): RGB {
+  let c = LIGHT_RGB.get(color);
+  if (!c) LIGHT_RGB.set(color, (c = mixRGB(hexToRgb(color), [255, 255, 255], 0.35)));
+  return c;
 }
 
 let HOLE: HTMLCanvasElement | null = null;
@@ -139,27 +157,32 @@ export class Renderer {
   /** Extra magnification for the title showcase. */
   zoomBoost = 1;
   reducedMotion = false;
-  /** Smoothed frame time, for stepping effects down on a device that can't keep up. */
-  private frameAvg = 1 / 60;
-  private slowT = 0;
+  private governor = new Governor(0, SCENE_DENSITY.length + 2);
 
   /**
-   * Adaptive quality: if frames run long for a few seconds, drop the most expensive effects one
-   * step at a time (foreground and caustics first, then the farthest layer). It never steps back
-   * up within a session, so the picture doesn't flicker between levels.
+   * Steps the picture down on a device that can't keep up: the lit scene loses sharpness first,
+   * then hands over to the painted ocean, which sheds its foreground, caustics and farthest layer.
    */
   trackFrame(raw: number): void {
-    if (raw <= 0 || raw > 0.25) return;
-    this.frameAvg += (raw - this.frameAvg) * 0.05;
-    if (this.frameAvg > 1 / 42 && this.backdrop.quality > 0) {
-      this.slowT += raw;
-      if (this.slowT > 3) {
-        this.backdrop.quality -= 1;
-        this.slowT = 0;
-        this.frameAvg = 1 / 60;
-      }
-    } else this.slowT = 0;
+    if (this.governor.frame(raw)) this.applyQuality();
   }
+
+  private applyQuality(): void {
+    const { level } = this.governor;
+    this.sceneLevel = level;
+    this.backdrop.quality = Math.min(2, SCENE_DENSITY.length + 2 - level);
+    if (level < SCENE_DENSITY.length) this.sizeScene();
+    else this.dropScene();
+  }
+
+  /** The WebGL ocean beneath this canvas; null where it can't run, and the ocean is painted here instead. */
+  private scene: Scene | null = null;
+  private sceneCanvas: HTMLCanvasElement;
+  private sceneLevel = 0;
+  /** Bake the whole view at once: set whenever the camera jumps somewhere new. */
+  private prime = true;
+  /** Everything giving off light this frame, gathered once for the dark mask and the scene. */
+  private lights: SceneLight[] = [];
   shake = 0;
   playerStyle: JellyStyle;
 
@@ -183,10 +206,23 @@ export class Renderer {
   private titanK = 1;
 
   constructor(private canvas: HTMLCanvasElement, style: JellyStyle) {
-    const ctx = canvas.getContext('2d', { alpha: false });
+    const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D is not supported');
     this.ctx = ctx;
     this.playerStyle = style;
+    this.sceneCanvas = document.createElement('canvas');
+    this.sceneCanvas.id = 'scene';
+    this.sceneCanvas.setAttribute('aria-hidden', 'true');
+    canvas.before(this.sceneCanvas);
+    this.openScene();
+    this.sceneCanvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.scene = null;
+      this.sceneCanvas.hidden = true;
+    });
+    this.sceneCanvas.addEventListener('webglcontextrestored', () => {
+      if (this.governor.level < SCENE_DENSITY.length) this.openScene();
+    });
     this.darkCanvas = document.createElement('canvas');
     this.darkCtx = this.darkCanvas.getContext('2d')!;
     const shapes = (n: number, spanX: number, spanY: number, minR: number, maxR: number) => {
@@ -214,6 +250,23 @@ export class Renderer {
     }
   }
 
+  private openScene(): void {
+    this.scene = Scene.create(this.sceneCanvas);
+    if (!this.scene) this.governor.level = SCENE_DENSITY.length;
+    this.sceneCanvas.hidden = !this.scene;
+    this.prime = true;
+    this.sizeScene();
+  }
+
+  private dropScene(): void {
+    this.scene = null;
+    this.sceneCanvas.hidden = true;
+  }
+
+  private sizeScene(): void {
+    this.scene?.resize(this.w, this.h, Math.min(this.dpr, SCENE_DENSITY[this.sceneLevel]));
+  }
+
   resize(w: number, h: number, dpr: number): void {
     this.w = Math.max(1, w);
     this.h = Math.max(1, h);
@@ -225,6 +278,7 @@ export class Renderer {
     g.addColorStop(1, 'rgba(2,4,20,0.55)');
     this.vignette = g;
     this.backdrop.resize(this.w, this.h);
+    this.sizeScene();
     this.darkCanvas.width = Math.max(1, Math.ceil(this.w * DARK_RES));
     this.darkCanvas.height = Math.max(1, Math.ceil(this.h * DARK_RES));
   }
@@ -260,6 +314,7 @@ export class Renderer {
     this.zoom = this.targetZoom(p.r);
     this.camX = p.x + this.focusOffsetX / this.zoom;
     this.camY = p.y + this.focusOffset / this.zoom;
+    this.prime = true;
   }
 
   updateCamera(world: World, dt: number): void {
@@ -302,19 +357,25 @@ export class Renderer {
     ctx.globalAlpha = 1;
 
     this.pal = paletteAt(this.camY);
-    this.backdrop.warm();
     const bt = this.reducedMotion ? this.time * 0.3 : this.time;
-    this.drawWater();
-    const ck = this.pal.caustics * clamp(1 - this.camY / 2600, 0, 1);
-    this.backdrop.drawBack(ctx, this.pal, this.camX, this.camY, this.zoom, bt, 0.1 * ck, this.sx(0) * 0.6, this.sy(0) * 0.6);
-    this.backdrop.drawRays(ctx, this.pal, this.camX, this.camY, this.zoom, bt);
-    this.drawFar();
-    this.drawHaze();
-    this.drawSnow(0.5);
-    this.backdrop.drawMid(ctx, this.pal, this.camX, this.camY, this.zoom, bt);
+    this.gatherLights(world, dt);
+    // A jump to a new dive takes the reef with it at once; otherwise it rises and sinks.
+    this.reefK = this.prime ? Number(this.menuReef) : damp(this.reefK, this.menuReef ? 1 : 0, 4, dt);
+    if (this.scene) this.renderScene(world, bt, ox, oy);
+    else {
+      this.backdrop.warm();
+      this.drawWater();
+      const ck = this.pal.caustics * clamp(1 - this.camY / 2600, 0, 1);
+      this.backdrop.drawBack(ctx, this.pal, this.camX, this.camY, this.zoom, bt, 0.1 * ck, this.sx(0) * 0.6, this.sy(0) * 0.6);
+      this.backdrop.drawRays(ctx, this.pal, this.camX, this.camY, this.zoom, bt);
+      this.drawFar();
+      this.drawHaze();
+      this.drawSnow(0.5);
+      this.backdrop.drawMid(ctx, this.pal, this.camX, this.camY, this.zoom, bt);
+    }
     this.drawCurrents(world, dt);
     this.drawFeatures(world, false);
-    this.drawCorals(world);
+    if (!this.scene) this.drawCorals(world);
     this.drawRecord();
     this.drawWreck(world);
     this.drawPods(world);
@@ -325,19 +386,50 @@ export class Renderer {
     this.drawInk(world);
     this.particles.update(dt);
     this.particles.draw(ctx, this.camX, this.camY, this.zoom, w, h);
-    this.drawDarkness(world, dt);
-    this.backdrop.drawSceneryLights(ctx, darknessAt(this.camY));
+    this.drawDarkness();
+    if (!this.scene) this.backdrop.drawSceneryLights(ctx, darknessAt(this.camY));
     this.drawLights(world);
     this.drawEncounter(world);
     this.drawSnow(1.1);
-    this.backdrop.drawFore(ctx, this.pal, this.camX, this.camY, this.zoom, bt);
+    if (!this.scene) this.backdrop.drawFore(ctx, this.pal, this.camX, this.camY, this.zoom, bt);
+    else if (this.sceneLevel < 2) drawForeground(ctx, this.camX, this.camY, this.zoom, w, h, bt);
     if (this.backdrop.quality > 0) this.drawMotes();
     if (this.vignette) {
+      // Barely there in sunlit water, closing in as the light goes.
+      ctx.globalAlpha = lerp(0.45, 1, clamp(this.camY / 5000, 0, 1));
       ctx.fillStyle = this.vignette;
       ctx.fillRect(0, 0, w, h);
+      ctx.globalAlpha = 1;
     }
     this.drawIndicators(world);
     if (joystick?.active) this.drawJoystick(joystick);
+  }
+
+  /** The title and results screens stand on a reef along the bottom of the view. */
+  menuReef = false;
+  private reefK = 0;
+
+  /** Hands the frame's view, light and scenery to the WebGL scene, and clears this canvas to lie over it. */
+  private renderScene(world: World, time: number, ox: number, oy: number): void {
+    const { pieces, ground } = setPieces(world);
+    this.ctx.clearRect(-20, -20, this.w + 40, this.h + 40);
+    this.scene!.render({
+      camX: this.camX - ox / this.zoom,
+      camY: this.camY - oy / this.zoom,
+      zoom: this.zoom,
+      time,
+      pal: this.pal,
+      dark: darknessAt(this.camY),
+      darkColor: darkColor(this.camY),
+      lights: this.lights,
+      corals: world.corals,
+      ground,
+      pieces,
+      menuReef: this.reefK,
+      prime: this.prime,
+      lean: this.sceneLevel > 0,
+    });
+    this.prime = false;
   }
 
   private drawWater(): void {
@@ -798,10 +890,10 @@ export class Renderer {
     if (front) return;
     for (const lm of world.landmarks) {
       if (lm.def.id === 'galleon' || lm.def.id === 'kelp-cathedral') continue;
-      this.atWorld(lm.x, lm.y, 700, () => drawLandmark(ctx, lm, t));
+      this.atWorld(lm.x, lm.y, 700, () => drawLandmark(ctx, lm, t, !this.scene));
     }
     for (const v of world.vents) {
-      this.atWorld(v.x, v.y, v.h + 700, () => drawVent(ctx, v, t));
+      this.atWorld(v.x, v.y, v.h + 700, () => drawVent(ctx, v, t, !this.scene));
       const sx = this.sx(v.x);
       const sy = this.sy(v.y - v.h);
       if (this.onScreen(sx, sy, 600 * this.zoom)) drawPlumeShimmer(ctx, sx, sy, 560, t, this.zoom);
@@ -871,7 +963,8 @@ export class Renderer {
     ctx.translate(x, y);
     ctx.scale(z, z);
     ctx.rotate(wr.tilt);
-    drawShip(ctx, t);
+    if (!this.scene) drawShip(ctx);
+    drawShipLife(ctx, t);
     ctx.restore();
     ctx.save();
     ctx.translate(this.sx(wr.chestX), this.sy(wr.chestY));
@@ -974,8 +1067,12 @@ export class Renderer {
         if (c.def.revealLight) ctx.globalAlpha = world.hasSeen(c.def.id) ? 0.75 : 0.1;
         drawJelly(ctx, c.r, c.phase, Math.pow(Math.max(0, Math.sin(c.phase * 2.2)), 2), jellyStyleForSpecies(c.def), null, false);
       } else {
-        ctx.rotate(c.heading);
-        if (Math.cos(c.heading) < 0 && c.def.shape !== 'seahorse') ctx.scale(1, -1);
+        const left = Math.cos(c.heading) < 0;
+        if (c.def.shape === 'seahorse') ctx.scale(left ? -1 : 1, 1);
+        else {
+          ctx.rotate(c.heading);
+          if (left) ctx.scale(1, -1);
+        }
         if (c.stunned > 0) ctx.globalAlpha = 0.6 + 0.4 * Math.sin(this.time * 20);
         drawCreatureShape(ctx, c.def, lookFor(c.def), { r: c.r, t: c.phase, alert, puffed: c.state === 'puffed' ? 1 : 0, shut: Math.min(1, c.shell * 4) });
       }
@@ -1343,74 +1440,88 @@ export class Renderer {
     this.body.gut = color;
   }
 
-  private drawDarkness(world: World, dt: number): void {
+  /**
+   * Everything giving off light this frame, in screen pixels: the octopus, glowing animals,
+   * brief flashes, and the scenery. Cuts holes in the dark here and lights the scene below.
+   */
+  private gatherLights(world: World, dt: number): void {
     for (let i = this.flashes.length - 1; i >= 0; i--) {
       this.flashes[i].life -= dt;
       if (this.flashes[i].life <= 0) this.flashes.splice(i, 1);
     }
+    this.lights.length = 0;
+    if (darknessAt(this.camY) <= 0.01) return;
     const p = world.player;
-    const dark = darknessAt(this.camY);
-    if (dark <= 0.01) return;
-    const dc = this.darkCtx;
-    const R = DARK_RES;
     const z = this.zoom;
-    dc.setTransform(1, 0, 0, 1, 0, 0);
-    dc.globalCompositeOperation = 'source-over';
-    dc.globalAlpha = 1;
-    dc.clearRect(0, 0, this.darkCanvas.width, this.darkCanvas.height);
-    dc.fillStyle = `rgba(${darkColor(this.camY)},${dark})`;
-    dc.fillRect(0, 0, this.darkCanvas.width, this.darkCanvas.height);
-    dc.setTransform(R, 0, 0, R, 0, 0);
-    dc.globalCompositeOperation = 'destination-out';
-    const hole = holeSprite();
-    const cut = (x: number, y: number, r: number, a: number) => {
-      if (a <= 0.01 || r < 2 || x < -r || y < -r || x > this.w + r || y > this.h + r) return;
-      dc.globalAlpha = Math.min(1, a);
-      dc.drawImage(hole, x - r, y - r, r * 2, r * 2);
+    const add = (wx: number, wy: number, r: number, a: number, color: string) => {
+      const x = this.sx(wx);
+      const y = this.sy(wy);
+      if (a > 0.01 && r >= 2 && this.onScreen(x, y, r)) this.lights.push({ x, y, r, a: Math.min(1, a), color: lightRGB(color) });
     };
     if (p.alive || p.deathT < 1) {
-      const light = world.lightRadius() * z * (1 + 0.03 * Math.sin(this.time * 2));
-      cut(this.sx(p.x), this.sy(p.y), light, p.alive ? 1 : 1 - p.deathT);
+      add(p.x, p.y, world.lightRadius() * z * (1 + 0.03 * Math.sin(this.time * 2)), p.alive ? 1 : 1 - p.deathT, this.playerStyle.glow);
     }
     for (const c of world.creatures) {
       if (c.dead || !c.def.glows || c.def.revealLight) continue;
       const tw = 0.75 + 0.25 * Math.sin(c.phase * 3);
-      cut(this.sx(c.x), this.sy(c.y), Math.max(40, c.r * z * 5), 0.55 * tw);
+      add(c.x, c.y, Math.max(40, c.r * z * 5), 0.55 * tw, c.def.colors.glow);
     }
-    for (const f of this.flashes) cut(this.sx(f.x), this.sy(f.y), f.r * z, (f.life / f.max) * 0.9);
-    this.cutSceneLights(world, cut);
-    dc.globalAlpha = 1;
-    dc.globalCompositeOperation = 'source-over';
-    this.ctx.drawImage(this.darkCanvas, 0, 0, this.w, this.h);
+    for (const f of this.flashes) add(f.x, f.y, f.r * z, (f.life / f.max) * 0.9, '#e8fbff');
+    this.sceneryLights(world, (x, y, r, a, color) => add(x, y, r * z, a, color));
   }
 
-  /** Glowing scenery that lights its own surroundings. Filled in by the world's features. */
-  private cutSceneLights(world: World, cut: (x: number, y: number, r: number, a: number) => void): void {
-    const z = this.zoom;
-    const L = (x: number, y: number, r: number, a: number) => cut(this.sx(x), this.sy(y), r * z, a);
-    for (const pod of world.pods) if (pod.regrow <= 0) L(pod.x, pod.y, 90, 0.5);
-    for (const v of world.vents) L(v.x, v.y - v.h, 170, 0.6);
+  private drawDarkness(): void {
+    const dark = darknessAt(this.camY);
+    if (dark <= 0.01) return;
+    const dc = this.darkCtx;
+    const R = DARK_RES;
+    dc.setTransform(1, 0, 0, 1, 0, 0);
+    dc.globalCompositeOperation = 'source-over';
+    dc.globalAlpha = 1;
+    dc.clearRect(0, 0, this.darkCanvas.width, this.darkCanvas.height);
+    dc.fillStyle = `rgba(${darkColor(this.camY).join(',')},${dark})`;
+    dc.fillRect(0, 0, this.darkCanvas.width, this.darkCanvas.height);
+    dc.setTransform(R, 0, 0, R, 0, 0);
+    dc.globalCompositeOperation = 'destination-out';
+    const hole = holeSprite();
+    for (const l of this.lights) {
+      dc.globalAlpha = l.a;
+      dc.drawImage(hole, l.x - l.r, l.y - l.r, l.r * 2, l.r * 2);
+    }
+    dc.globalAlpha = 1;
+    dc.globalCompositeOperation = 'source-over';
+    // Over the lit scene, which darkens itself, the dark falls only on what is drawn here.
+    if (this.scene) this.ctx.globalCompositeOperation = 'source-atop';
+    this.ctx.drawImage(this.darkCanvas, 0, 0, this.w, this.h);
+    this.ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /** Glowing scenery that lights its own surroundings, in world units. */
+  private sceneryLights(world: World, L: (x: number, y: number, r: number, a: number, color: string) => void): void {
+    const accent = this.pal.accents[0];
+    for (const pod of world.pods) if (pod.regrow <= 0) L(pod.x, pod.y, 90, 0.5, pod.grove ? '#7dffb9' : accent);
+    for (const v of world.vents) L(v.x, v.y - v.h, 170, 0.6, '#ff9a4d');
     for (const lm of world.landmarks) {
       switch (lm.def.id) {
         case 'lantern-grove':
-          L(lm.x, lm.y, 420, 0.45);
+          L(lm.x, lm.y, 420, 0.45, '#7dffb9');
           break;
         case 'whale-fall':
-          L(lm.x, lm.y, 380, 0.3);
+          L(lm.x, lm.y, 380, 0.3, '#9fd0ff');
           break;
         case 'drowned-gate':
-          L(lm.x, lm.y - 160, 420, 0.15 + (lm.revealed ? 0.4 : 0));
+          L(lm.x, lm.y - 160, 420, 0.15 + (lm.revealed ? 0.4 : 0), '#5ee0b0');
           break;
         case 'crystal-heart':
-          L(lm.x, lm.y, 620, 0.7);
+          L(lm.x, lm.y, 620, 0.7, '#ff6fae');
           break;
         default:
           break;
       }
-      if (lm.revealed && !lm.taken && lm.def.id !== 'galleon') L(lm.tx, lm.ty, 120, 0.7);
+      if (lm.revealed && !lm.taken && lm.def.id !== 'galleon') L(lm.tx, lm.ty, 120, 0.7, '#ffe2a3');
     }
     const e = world.encounter;
-    if (e && e.kind === 'bloom') L(e.x, e.y, 1100, 0.55 * Math.min(1, e.t / 3, (e.dur - e.t) / 4));
+    if (e && e.kind === 'bloom') L(e.x, e.y, 1100, 0.55 * Math.min(1, e.t / 3, (e.dur - e.t) / 4), '#8fd0ff');
   }
 
   /** Bioluminescence and hunters' eyes shine through the darkness. */
