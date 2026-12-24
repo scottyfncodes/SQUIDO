@@ -1,6 +1,7 @@
 import type { Landmark, Pod, Shelter, Vent } from '../sim/world';
 import type { TreasureId } from '../content/landmarks';
-import { TAU, rgba } from '../core/math';
+import { TAU, hexToRgb, rgba } from '../core/math';
+import { css, mixRGB } from './biomeArt';
 import { drawGlow } from './sprites';
 
 /**
@@ -42,6 +43,11 @@ export function drawPod(ctx: CanvasRenderingContext2D, pod: Pod, t: number, colo
   ctx.stroke();
 }
 
+/** A colour pushed toward deep violet shadow (below zero) or white light (above). */
+function shade(hex: string, k: number, a: number): string {
+  return css(mixRGB(hexToRgb(hex), k < 0 ? [22, 14, 58] : [255, 255, 255], Math.abs(k)), a);
+}
+
 /**
  * A shelter's stalks or arms. `front` draws the layer that passes in front of the jelly, so a
  * hidden jelly is seen through the fronds.
@@ -61,8 +67,13 @@ export function drawShelter(ctx: CanvasRenderingContext2D, sh: Shelter, t: numbe
       const h = sh.r * (1.4 + seedRand(i + 70) * 0.9);
       const w = 4 + seedRand(i + 30) * 4;
       const ph = seedRand(i + 11) * TAU;
-      const green = front ? `rgba(30,${Math.round(90 + 50 * lit)},${Math.round(70 + 30 * lit)},0.78)` : `rgba(40,${Math.round(120 + 60 * lit)},${Math.round(90 + 40 * lit)},0.9)`;
-      ctx.fillStyle = green;
+      // Dark at the holdfast, thinning to sunlit gold where the tips reach the light.
+      const frond = ctx.createLinearGradient(0, base, 0, base - h);
+      const fade = front ? 0.8 : 0.95;
+      frond.addColorStop(0, `rgba(12,${Math.round(44 + 14 * lit)},${Math.round(46 + 10 * lit)},${fade})`);
+      frond.addColorStop(0.55, `rgba(${Math.round(28 + 26 * lit)},${Math.round(92 + 40 * lit)},${Math.round(66 + 6 * lit)},${fade})`);
+      frond.addColorStop(1, `rgba(${Math.round(60 + 110 * lit)},${Math.round(130 + 60 * lit)},${Math.round(76 + 4 * lit)},${fade})`);
+      ctx.fillStyle = frond;
       const segs = 10;
       ctx.beginPath();
       for (let j = 0; j <= segs; j++) {
@@ -81,7 +92,12 @@ export function drawShelter(ctx: CanvasRenderingContext2D, sh: Shelter, t: numbe
         const x = bx + Math.sin(t * 0.8 + ph + q * 2.6) * 18 * q;
         const side = (j + i) % 4 ? 1 : -1;
         ctx.beginPath();
-        ctx.ellipse(x + side * w * 2.4, base - h * q, w * 3, w * 0.9, side * 0.7 + Math.sin(t + j + i) * 0.2, 0, TAU);
+        // Each blade is a long leaf, wavering from the stalk.
+        const droop = Math.sin(t + j + i) * w * 1.1;
+        const y = base - h * q;
+        ctx.moveTo(x, y);
+        ctx.quadraticCurveTo(x + side * w * 2.6, y - w * 3.2, x + side * w * 6.4, y - w * 2.4 + droop);
+        ctx.quadraticCurveTo(x + side * w * 3, y + w * 0.6, x, y);
         ctx.fill();
       }
       if (!front) {
@@ -102,27 +118,52 @@ export function drawShelter(ctx: CanvasRenderingContext2D, sh: Shelter, t: numbe
       const by = (seedRand(i + 9) - 0.3) * sh.r * 0.9;
       const h = 22 + seedRand(i + 70) * 34;
       const color = ['#7dffb9', '#ff7fd0', '#ffd27a'][i % 3];
-      ctx.fillStyle = rgba('#3a2a6a', front ? 0.75 : 0.95);
-      ctx.beginPath();
-      ctx.ellipse(bx, by, 9, h * 0.5, 0, 0, TAU);
-      ctx.fill();
-      ctx.strokeStyle = rgba(color, front ? 0.6 : 0.85);
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      for (let k = 0; k < 9; k++) {
-        const a = -Math.PI / 2 + (k - 4) * 0.32 + Math.sin(t * 1.4 + i + k) * 0.12;
-        const len = h * 0.8;
-        ctx.moveTo(bx, by - h * 0.45);
-        ctx.quadraticCurveTo(bx + Math.cos(a) * len * 0.5, by - h * 0.45 + Math.sin(a) * len * 0.7, bx + Math.cos(a) * len, by - h * 0.45 + Math.sin(a) * len);
+      const fade = front ? 0.85 : 1;
+      const top = by - h * 0.45;
+      // Arms: thick and dim at the mouth, fine and lit at the tip. The far ring first, then the column over it.
+      for (let k = 0; k < 13; k++) {
+        const a = -Math.PI / 2 + (k - 6) * 0.25 + Math.sin(t * 1.4 + i + k) * 0.12;
+        const len = h * (k % 2 ? 0.92 : 0.72);
+        const curl = Math.sin(t * 1.1 + i * 2 + k * 0.7) * 5;
+        const ex = bx + Math.cos(a) * len + curl;
+        const ey = top + Math.sin(a) * len;
+        const mx = bx + Math.cos(a) * len * 0.42;
+        const my = top + Math.sin(a) * len * 0.72;
+        const nx = -Math.sin(a) * 2.3;
+        const ny = Math.cos(a) * 2.3;
+        ctx.fillStyle = shade(color, k % 2 ? -0.42 : -0.16, fade);
+        ctx.beginPath();
+        ctx.moveTo(bx + nx * 1.3, top + ny * 1.3);
+        ctx.quadraticCurveTo(mx + nx, my + ny, ex, ey);
+        ctx.quadraticCurveTo(mx - nx, my - ny, bx - nx * 1.3, top - ny * 1.3);
+        ctx.fill();
+        ctx.fillStyle = shade(color, 0.45, fade);
+        ctx.beginPath();
+        ctx.arc(ex, ey, 1.7, 0, TAU);
+        ctx.fill();
       }
-      ctx.stroke();
+      const col = ctx.createLinearGradient(bx - 11, 0, bx + 11, 0);
+      col.addColorStop(0, rgba('#4b3a8c', fade));
+      col.addColorStop(0.32, rgba('#8a74cf', fade));
+      col.addColorStop(1, rgba('#1a1340', fade));
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(bx - 10, top);
+      ctx.quadraticCurveTo(bx - 5, by, bx - 11, by + h * 0.5);
+      ctx.quadraticCurveTo(bx, by + h * 0.58, bx + 11, by + h * 0.5);
+      ctx.quadraticCurveTo(bx + 5, by, bx + 10, top);
+      ctx.fill();
+      ctx.fillStyle = shade(color, -0.55, fade);
+      ctx.beginPath();
+      ctx.ellipse(bx, top, 10, 3.6, 0, 0, TAU);
+      ctx.fill();
       if (!front) drawGlow(ctx, color, bx, by - h, h * 0.9, 0.35 + 0.15 * Math.sin(t * 1.3 + i));
     }
   }
 }
 
 /** A black smoker: a lumpy chimney, its mouth glowing, heat shimmering in a column above. */
-export function drawVent(ctx: CanvasRenderingContext2D, v: Vent, t: number): void {
+export function drawVent(ctx: CanvasRenderingContext2D, v: Vent, t: number, solid: boolean): void {
   const h = v.h;
   // Plume of dark mineral smoke curling up and away.
   for (let i = 0; i < 9; i++) {
@@ -134,6 +175,29 @@ export function drawVent(ctx: CanvasRenderingContext2D, v: Vent, t: number): voi
     ctx.arc(x, -h - q * 560, r, 0, TAU);
     ctx.fill();
   }
+  if (solid) drawChimney(ctx, v);
+  drawGlow(ctx, '#ff8a3a', 0, -h, 46, 0.75 + 0.2 * Math.sin(t * 4 + v.seed));
+  drawGlow(ctx, '#ffd27a', 0, -h + 4, 18, 0.9);
+  // Tube worms clustered at the base, red plumes swaying.
+  for (let i = 0; i < 6; i++) {
+    const x = -50 + i * 20 + Math.sin(i * 7.1 + v.seed) * 6;
+    const hh = 20 + ((i * 37 + v.seed) % 22);
+    const bend = Math.sin(t * 0.9 + i) * 4;
+    ctx.strokeStyle = 'rgba(225,225,215,0.9)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(x, 36);
+    ctx.quadraticCurveTo(x, 36 - hh * 0.6, x + bend, 36 - hh);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(230,50,70,0.95)';
+    ctx.beginPath();
+    ctx.ellipse(x + bend, 36 - hh - 4, 3.6, 5.6, 0, 0, TAU);
+    ctx.fill();
+  }
+}
+
+function drawChimney(ctx: CanvasRenderingContext2D, v: Vent): void {
+  const h = v.h;
   const g = ctx.createLinearGradient(0, -h, 0, 40);
   g.addColorStop(0, '#3a2a30');
   g.addColorStop(0.5, '#1c1622');
@@ -161,24 +225,6 @@ export function drawVent(ctx: CanvasRenderingContext2D, v: Vent, t: number): voi
     ctx.lineTo(-8 + j * 3, y - 10);
   }
   ctx.stroke();
-  drawGlow(ctx, '#ff8a3a', 0, -h, 46, 0.75 + 0.2 * Math.sin(t * 4 + v.seed));
-  drawGlow(ctx, '#ffd27a', 0, -h + 4, 18, 0.9);
-  // Tube worms clustered at the base, red plumes swaying.
-  for (let i = 0; i < 6; i++) {
-    const x = -50 + i * 20 + Math.sin(i * 7.1 + v.seed) * 6;
-    const hh = 20 + ((i * 37 + v.seed) % 22);
-    const bend = Math.sin(t * 0.9 + i) * 4;
-    ctx.strokeStyle = 'rgba(225,225,215,0.9)';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(x, 36);
-    ctx.quadraticCurveTo(x, 36 - hh * 0.6, x + bend, 36 - hh);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(230,50,70,0.95)';
-    ctx.beginPath();
-    ctx.ellipse(x + bend, 36 - hh - 4, 3.6, 5.6, 0, 0, TAU);
-    ctx.fill();
-  }
 }
 
 /** Heat shimmer over a plume: faint wavering lines, the hint not to swim straight up it. */
@@ -201,35 +247,38 @@ export function drawPlumeShimmer(ctx: CanvasRenderingContext2D, x: number, y: nu
 
 // ------------------------------------------------------------------ landmarks
 
-export function drawLandmark(ctx: CanvasRenderingContext2D, lm: Landmark, t: number): void {
+/** `solid` draws the stone and bone too; without it, only what glows and moves over the lit scene. */
+export function drawLandmark(ctx: CanvasRenderingContext2D, lm: Landmark, t: number, solid: boolean): void {
   switch (lm.def.id) {
     case 'lantern-grove':
-      drawGrove(ctx, t);
+      drawGrove(ctx, t, solid);
       break;
     case 'whale-fall':
-      drawWhaleFall(ctx, lm, t);
+      drawWhaleFall(ctx, lm, t, solid);
       break;
     case 'drowned-gate':
-      drawGate(ctx, lm, t);
+      drawGate(ctx, lm, t, solid);
       break;
     case 'vent-field':
-      drawVentFieldBed(ctx, t);
+      drawVentFieldBed(ctx, t, solid);
       break;
     case 'crystal-heart':
-      drawHeart(ctx, t, lm.taken);
+      drawHeart(ctx, t, lm.taken, solid);
       break;
     default:
       break;
   }
 }
 
-function drawGrove(ctx: CanvasRenderingContext2D, t: number): void {
+function drawGrove(ctx: CanvasRenderingContext2D, t: number, solid: boolean): void {
   // A shallow bowl of glowing moss at the grove's heart, beneath the ring of pods.
   drawGlow(ctx, '#7dffb9', 0, 40, 260, 0.18 + 0.05 * Math.sin(t * 0.7));
-  ctx.fillStyle = 'rgba(16,52,82,0.9)';
-  ctx.beginPath();
-  ctx.ellipse(0, 70, 170, 46, 0, 0, TAU);
-  ctx.fill();
+  if (solid) {
+    ctx.fillStyle = 'rgba(16,52,82,0.9)';
+    ctx.beginPath();
+    ctx.ellipse(0, 70, 170, 46, 0, 0, TAU);
+    ctx.fill();
+  }
   for (let i = 0; i < 40; i++) {
     const a = (i / 40) * TAU;
     const rr = 60 + ((i * 53) % 100);
@@ -239,69 +288,71 @@ function drawGrove(ctx: CanvasRenderingContext2D, t: number): void {
   }
 }
 
-function drawWhaleFall(ctx: CanvasRenderingContext2D, lm: Landmark, t: number): void {
+function drawWhaleFall(ctx: CanvasRenderingContext2D, lm: Landmark, t: number, solid: boolean): void {
   const d = lm.side;
   ctx.save();
   ctx.scale(d, 1);
-  // The ledge it rests on.
-  const g = ctx.createLinearGradient(0, 80, 0, 220);
-  g.addColorStop(0, '#2a3470');
-  g.addColorStop(1, 'rgba(14,18,56,0)');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.moveTo(-420, 220);
-  ctx.quadraticCurveTo(-380, 90, -200, 96);
-  ctx.quadraticCurveTo(0, 82, 200, 96);
-  ctx.quadraticCurveTo(380, 90, 420, 220);
-  ctx.closePath();
-  ctx.fill();
-  const bone = '#d8dcef';
-  // Skull.
-  ctx.fillStyle = bone;
-  ctx.beginPath();
-  ctx.moveTo(-270, 30);
-  ctx.quadraticCurveTo(-330, -40, -400, 10);
-  ctx.quadraticCurveTo(-440, 50, -380, 80);
-  ctx.quadraticCurveTo(-320, 70, -270, 60);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#1a2050';
-  ctx.beginPath();
-  ctx.ellipse(-340, 30, 16, 11, 0.2, 0, TAU);
-  ctx.fill();
-  // Jaw bones lying open.
-  ctx.strokeStyle = bone;
-  ctx.lineCap = 'round';
-  ctx.lineWidth = 12;
-  ctx.beginPath();
-  ctx.moveTo(-390, 76);
-  ctx.quadraticCurveTo(-470, 110, -530, 92);
-  ctx.stroke();
-  // Spine.
-  ctx.lineWidth = 9;
-  for (let i = 0; i < 12; i++) {
-    const x = -260 + i * 46;
-    const y = 40 - Math.sin((i / 11) * Math.PI) * 12;
+  if (solid) {
+    // The ledge it rests on.
+    const g = ctx.createLinearGradient(0, 80, 0, 220);
+    g.addColorStop(0, '#2a3470');
+    g.addColorStop(1, 'rgba(14,18,56,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(-420, 220);
+    ctx.quadraticCurveTo(-380, 90, -200, 96);
+    ctx.quadraticCurveTo(0, 82, 200, 96);
+    ctx.quadraticCurveTo(380, 90, 420, 220);
+    ctx.closePath();
+    ctx.fill();
+    const bone = '#d8dcef';
+    // Skull.
     ctx.fillStyle = bone;
     ctx.beginPath();
-    ctx.ellipse(x, y, 16, 12, 0, 0, TAU);
+    ctx.moveTo(-270, 30);
+    ctx.quadraticCurveTo(-330, -40, -400, 10);
+    ctx.quadraticCurveTo(-440, 50, -380, 80);
+    ctx.quadraticCurveTo(-320, 70, -270, 60);
+    ctx.closePath();
     ctx.fill();
+    ctx.fillStyle = '#1a2050';
     ctx.beginPath();
-    ctx.moveTo(x, y - 8);
-    ctx.lineTo(x + 6, y - 30);
+    ctx.ellipse(-340, 30, 16, 11, 0.2, 0, TAU);
+    ctx.fill();
+    // Jaw bones lying open.
+    ctx.strokeStyle = bone;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.moveTo(-390, 76);
+    ctx.quadraticCurveTo(-470, 110, -530, 92);
     ctx.stroke();
-  }
-  // Ribs arching up over the treasure.
-  ctx.lineWidth = 9;
-  for (let k = 0; k < 6; k++) {
-    const bx = -170 + k * 62;
-    ctx.beginPath();
-    ctx.moveTo(bx, 30);
-    for (let j = 1; j <= 5; j++) {
-      const q = j / 5;
-      ctx.lineTo(bx + Math.sin(q * 1.4) * 40, 30 - q * 150);
+    // Spine.
+    ctx.lineWidth = 9;
+    for (let i = 0; i < 12; i++) {
+      const x = -260 + i * 46;
+      const y = 40 - Math.sin((i / 11) * Math.PI) * 12;
+      ctx.fillStyle = bone;
+      ctx.beginPath();
+      ctx.ellipse(x, y, 16, 12, 0, 0, TAU);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(x, y - 8);
+      ctx.lineTo(x + 6, y - 30);
+      ctx.stroke();
     }
-    ctx.stroke();
+    // Ribs arching up over the treasure.
+    ctx.lineWidth = 9;
+    for (let k = 0; k < 6; k++) {
+      const bx = -170 + k * 62;
+      ctx.beginPath();
+      ctx.moveTo(bx, 30);
+      for (let j = 1; j <= 5; j++) {
+        const q = j / 5;
+        ctx.lineTo(bx + Math.sin(q * 1.4) * 40, 30 - q * 150);
+      }
+      ctx.stroke();
+    }
   }
   // Bone-eating life: tiny glowing tufts all over the skeleton.
   for (let i = 0; i < 26; i++) {
@@ -312,41 +363,43 @@ function drawWhaleFall(ctx: CanvasRenderingContext2D, lm: Landmark, t: number): 
   ctx.restore();
 }
 
-function drawGate(ctx: CanvasRenderingContext2D, lm: Landmark, t: number): void {
+function drawGate(ctx: CanvasRenderingContext2D, lm: Landmark, t: number, solid: boolean): void {
   const woke = lm.revealed ? Math.min(1, lm.wakeT / 1.2) : 0;
-  const stone = '#4a6670';
-  const stoneDark = '#22363e';
-  const g = ctx.createLinearGradient(0, -340, 0, 120);
-  g.addColorStop(0, '#6f8a8e');
-  g.addColorStop(0.6, stone);
-  g.addColorStop(1, stoneDark);
-  ctx.fillStyle = g;
-  // Plinth.
-  ctx.beginPath();
-  ctx.rect(-280, 40, 560, 60);
-  ctx.rect(-240, 22, 480, 22);
-  ctx.fill();
-  // Columns.
-  for (const x of [-150, 150]) {
+  if (solid) {
+    const stone = '#4a6670';
+    const stoneDark = '#22363e';
+    const g = ctx.createLinearGradient(0, -340, 0, 120);
+    g.addColorStop(0, '#6f8a8e');
+    g.addColorStop(0.6, stone);
+    g.addColorStop(1, stoneDark);
+    ctx.fillStyle = g;
+    // Plinth.
+    ctx.beginPath();
+    ctx.rect(-280, 40, 560, 60);
+    ctx.rect(-240, 22, 480, 22);
+    ctx.fill();
+    // Columns.
+    for (const x of [-150, 150]) {
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.rect(x - 40, -280, 80, 304);
+      ctx.rect(x - 52, -300, 104, 24);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(20,34,40,0.6)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      for (let i = -2; i <= 2; i++) {
+        ctx.moveTo(x + i * 14, -270);
+        ctx.lineTo(x + i * 14, 20);
+      }
+      ctx.stroke();
+    }
+    // Lintel.
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.rect(x - 40, -280, 80, 304);
-    ctx.rect(x - 52, -300, 104, 24);
+    ctx.rect(-200, -340, 400, 48);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(20,34,40,0.6)';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    for (let i = -2; i <= 2; i++) {
-      ctx.moveTo(x + i * 14, -270);
-      ctx.lineTo(x + i * 14, 20);
-    }
-    ctx.stroke();
   }
-  // Lintel.
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.rect(-200, -340, 400, 48);
-  ctx.fill();
   // Glyphs: dim until something swims through, then they wake one by one.
   for (let i = 0; i < 9; i++) {
     const x = -160 + i * 40;
@@ -386,65 +439,82 @@ function drawGate(ctx: CanvasRenderingContext2D, lm: Landmark, t: number): void 
   if (woke > 0) drawGlow(ctx, '#5ee0b0', 0, -150, 200 * woke, 0.12 * woke);
 }
 
-function drawVentFieldBed(ctx: CanvasRenderingContext2D, t: number): void {
-  // A bed of cooled black rock and shimmering mineral around the smokers.
-  ctx.fillStyle = '#0d0a14';
-  ctx.beginPath();
-  ctx.ellipse(0, 70, 330, 50, 0, 0, TAU);
-  ctx.fill();
+function drawVentFieldBed(ctx: CanvasRenderingContext2D, t: number, solid: boolean): void {
+  if (solid) {
+    // A bed of cooled black rock and shimmering mineral around the smokers.
+    ctx.fillStyle = '#0d0a14';
+    ctx.beginPath();
+    ctx.ellipse(0, 70, 330, 50, 0, 0, TAU);
+    ctx.fill();
+  }
   for (let i = 0; i < 18; i++) {
     const x = -300 + i * 35;
     drawGlow(ctx, '#ff8a3a', x, 64 + Math.sin(i) * 10, 10, 0.25 + 0.2 * Math.sin(t * 1.7 + i));
   }
 }
 
-function drawHeart(ctx: CanvasRenderingContext2D, t: number, taken: boolean): void {
+function drawHeart(ctx: CanvasRenderingContext2D, t: number, taken: boolean, solid: boolean): void {
   const beat = Math.pow(Math.max(0, Math.sin(t * 1.4)), 6);
   drawGlow(ctx, '#ff6fae', 0, 0, 260 + beat * 80, 0.35 + beat * 0.35);
-  for (let i = 0; i < 9; i++) {
-    const a = (i / 9) * TAU + 0.2;
-    const len = 90 + ((i * 41) % 60);
-    ctx.save();
-    ctx.rotate(a);
-    const g = ctx.createLinearGradient(0, 0, len, 0);
-    g.addColorStop(0, '#b0306e');
-    g.addColorStop(1, '#ff9fd0');
+  if (solid) {
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * TAU + 0.2;
+      const len = 90 + ((i * 41) % 60);
+      ctx.save();
+      ctx.rotate(a);
+      const g = ctx.createLinearGradient(0, 0, len, 0);
+      g.addColorStop(0, '#b0306e');
+      g.addColorStop(1, '#ff9fd0');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(30, -18);
+      ctx.lineTo(len, -6);
+      ctx.lineTo(len + 22, 0);
+      ctx.lineTo(len, 6);
+      ctx.lineTo(30, 18);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    const g = ctx.createRadialGradient(-20, -24, 10, 0, 0, 96);
+    g.addColorStop(0, '#ffd0e6');
+    g.addColorStop(0.4, '#ff6fae');
+    g.addColorStop(1, '#5a0e3a');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.moveTo(30, -18);
-    ctx.lineTo(len, -6);
-    ctx.lineTo(len + 22, 0);
-    ctx.lineTo(len, 6);
-    ctx.lineTo(30, 18);
+    for (let k = 0; k <= 8; k++) {
+      const a = (k / 8) * TAU;
+      const rr = 92 * (1 + beat * 0.04) * (k % 2 ? 0.92 : 1);
+      if (k === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+      else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    }
     ctx.closePath();
     ctx.fill();
-    ctx.restore();
+    ctx.strokeStyle = 'rgba(255,220,240,0.6)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
   }
-  const g = ctx.createRadialGradient(-20, -24, 10, 0, 0, 96);
-  g.addColorStop(0, '#ffd0e6');
-  g.addColorStop(0.4, '#ff6fae');
-  g.addColorStop(1, '#5a0e3a');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  for (let k = 0; k <= 8; k++) {
-    const a = (k / 8) * TAU;
-    const rr = 92 * (1 + beat * 0.04) * (k % 2 ? 0.92 : 1);
-    if (k === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
-    else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
-  }
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,220,240,0.6)';
-  ctx.lineWidth = 3;
-  ctx.stroke();
   if (taken) {
-    ctx.fillStyle = '#2a0618';
+    // The socket the shard came out of: a broken hollow, its walls catching the light in planes.
+    const rim = [22, -62, 40, -66, 58, -46, 52, -28, 36, -22, 24, -38];
+    const [mx, my] = [41, -42];
+    for (let i = 0; i < rim.length; i += 2) {
+      const j = (i + 2) % rim.length;
+      ctx.fillStyle = ['#7a1f55', '#4d1238', '#380c2a', '#8e2a66', '#b8447f', '#99306b'][i / 2];
+      ctx.beginPath();
+      ctx.moveTo(rim[i], rim[i + 1]);
+      ctx.lineTo(rim[j], rim[j + 1]);
+      ctx.lineTo(mx, my);
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(255,205,230,0.75)';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(30, -60);
-    ctx.lineTo(56, -40);
-    ctx.lineTo(40, -26);
-    ctx.closePath();
-    ctx.fill();
+    ctx.moveTo(rim[6], rim[7]);
+    ctx.lineTo(rim[8], rim[9]);
+    ctx.lineTo(rim[10], rim[11]);
+    ctx.lineTo(rim[0], rim[1]);
+    ctx.stroke();
   }
 }
 
@@ -539,14 +609,15 @@ export function drawTreasure(ctx: CanvasRenderingContext2D, id: TreasureId, colo
       break;
     }
     case 'dream-shard': {
-      ctx.fillStyle = '#ff9fd0';
-      ctx.beginPath();
-      ctx.moveTo(0, -16);
-      ctx.lineTo(8, 0);
-      ctx.lineTo(0, 16);
-      ctx.lineTo(-6, 0);
-      ctx.closePath();
-      ctx.fill();
+      // Four planes meeting on a ridge, lit from the upper left.
+      for (const [color, x0, y0, x1, y1] of [['#ffe3f1', 0, -16, -6, 0], ['#ff9fd0', 0, -16, 8, 0], ['#f277b4', -6, 0, 0, 16], ['#b23b80', 8, 0, 0, 16]] as const) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.lineTo(1.5, 0);
+        ctx.fill();
+      }
       break;
     }
     default:

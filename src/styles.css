@@ -59,6 +59,7 @@ body {
   touch-action: none;
 }
 
+#scene,
 #game {
   position: absolute;
   inset: 0;
@@ -66,6 +67,10 @@ body {
   height: 100%;
   display: block;
   touch-action: none;
+}
+
+#scene[hidden] {
+  display: none;
 }
 
 #ui {
@@ -2614,5 +2619,96 @@ body.reduced-motion .title.is-open .title-actions > * {
   }
   .pause.scrim {
     background: linear-gradient(to right, rgba(2, 10, 22, 0.1) 0%, rgba(2, 10, 22, 0.3) 35%, rgba(2, 8, 20, 0.86) 100%);
+  }
+}
+
+/* ================================================================ over the lit scene
+ * The water is brighter and busier now that it is lit, so anything set straight on it carries its
+ * own shade, and the drawn reef steps aside for the real one.
+ */
+#scene:not([hidden]) ~ #ui .reef {
+  display: none;
+}
+
+.toast.zone {
+  text-align: center;
+  text-wrap: balance;
+  text-shadow: 0 1px 3px rgba(0, 16, 32, 0.55), 0 2px 18px rgba(0, 16, 32, 0.7);
+}
+
+.toast.zone strong {
+  font-size: 29px;
+  letter-spacing: -0.01em;
+}
+
+.toast.zone span {
+  line-height: 1.5;
+  color: rgba(234, 246, 255, 0.9);
+}
+
+.score {
+  font-size: 28px;
+  text-shadow: 0 1px 2px rgba(0, 20, 38, 0.55), 0 2px 14px rgba(0, 20, 38, 0.5);
+}
+
+.stage-name,
+.burst-label,
+.hud-meta {
+  color: rgba(234, 246, 255, 0.9);
+  text-shadow: 0 1px 3px rgba(0, 20, 38, 0.65);
+}
+
+.tagline,
+.meet,
+.title-meta {
+  color: rgba(240, 250, 255, 0.95);
+  text-shadow: 0 1px 2px rgba(0, 28, 48, 0.6), 0 1px 14px rgba(0, 28, 48, 0.6);
+}
+
+/* The growth bar is a channel cut into the glass: shaded along its top, its fill lit like a tube. */
+.growth-bar {
+  height: 10px;
+  background: linear-gradient(180deg, rgba(2, 14, 28, 0.86), rgba(8, 36, 58, 0.72));
+  box-shadow: 0 0 0 1px rgba(2, 16, 30, 0.5), 0 1px 0 1px rgba(170, 250, 240, 0.18);
+}
+
+.growth-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.06) 46%, rgba(0, 12, 30, 0.34) 100%);
+}
+
+/* Jet: one big sucker. A raised rim, a dished cup, and the octopus on its way. */
+.burst-btn {
+  background:
+    radial-gradient(circle at 50% 36%, rgba(255, 255, 255, 0.2), transparent 42%),
+    radial-gradient(circle at 50% 58%, #0d4760 0%, #072a42 48%, #05192c 66%, #0f5168 69%, #07283f 78%, #0a3a54 100%);
+  box-shadow:
+    0 0 0 1px rgba(170, 250, 240, 0.28) inset,
+    0 2px 1px rgba(200, 255, 250, 0.3) inset,
+    0 -6px 12px rgba(0, 8, 20, 0.45) inset,
+    0 10px 26px rgba(0, 10, 24, 0.42);
+}
+
+.burst-btn svg {
+  width: 46px;
+  height: 46px;
+  color: #ffd9c6;
+  filter: drop-shadow(0 2px 3px rgba(0, 8, 20, 0.6));
+}
+
+/* Short landscape screens have no height to spare: place names stay on one line, above the octopus. */
+@media (max-height: 520px) {
+  .toasts {
+    top: calc(var(--sat) + 48px);
+    width: min(92vw, 640px);
+  }
+  .toast.zone {
+    gap: 0;
+    padding-block: 4px;
+  }
+  .toast.zone strong {
+    font-size: 22px;
   }
 }

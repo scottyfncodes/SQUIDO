@@ -2,7 +2,8 @@ import type { SpeciesDef } from '../content/types';
 import type { SkinDef } from '../content/unlocks';
 import type { Tiers } from '../content/evolutions';
 import type { FormId } from '../content/forms';
-import { TAU, rgba } from '../core/math';
+import { TAU, hexToRgb, rgba } from '../core/math';
+import { css, mixRGB, type RGB } from './biomeArt';
 import { drawGlow } from './sprites';
 import { drawOctopus, proceduralArms, type OctoLook } from './octopus';
 
@@ -34,6 +35,71 @@ function ellipse(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number
   ctx.ellipse(x, y, Math.max(0.1, rx), Math.max(0.1, ry), rot, 0, TAU);
 }
 
+const NIGHT: RGB = [10, 14, 44];
+const PALE: RGB = [255, 255, 250];
+
+/**
+ * A body's own shading: dark along the back, a sheen high on the flank, pale underneath, the way
+ * open-water animals are really coloured. `span` is half its height. Silhouettes stay flat.
+ */
+function skin(ctx: CanvasRenderingContext2D, look: Look, span: number, alpha = 1): void {
+  if (look.flat) {
+    ctx.fillStyle = look.body;
+    return;
+  }
+  const c = hexToRgb(look.body);
+  const g = ctx.createLinearGradient(0, -span, 0, span);
+  g.addColorStop(0, css(mixRGB(c, NIGHT, 0.5), alpha));
+  g.addColorStop(0.26, css(c, alpha));
+  g.addColorStop(0.4, css(mixRGB(c, PALE, 0.42), alpha));
+  g.addColorStop(0.56, css(c, alpha));
+  g.addColorStop(0.8, css(mixRGB(c, PALE, 0.3), alpha));
+  g.addColorStop(1, css(mixRGB(c, NIGHT, 0.34), alpha));
+  ctx.fillStyle = g;
+}
+
+/** Thin fin membrane: body colour thinning out from its root at (x, y) to its edge. */
+function membrane(ctx: CanvasRenderingContext2D, look: Look, x: number, y: number, reach: number): void {
+  if (look.flat) {
+    ctx.fillStyle = look.body;
+    return;
+  }
+  const c = hexToRgb(look.body);
+  const g = ctx.createRadialGradient(x, y, 0, x, y, reach);
+  g.addColorStop(0, css(mixRGB(c, NIGHT, 0.32), 0.95));
+  g.addColorStop(1, css(mixRGB(c, PALE, 0.3), 0.5));
+  ctx.fillStyle = g;
+}
+
+/** A wet eye: ring, iris, pupil and a catch-light. Hunters' eyes take a slit pupil. */
+function eye(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, iris: string, slit = false): void {
+  ctx.fillStyle = 'rgba(8,10,30,0.75)';
+  ellipse(ctx, x, y, r * 1.22, r * 1.22);
+  ctx.fill();
+  ctx.fillStyle = iris;
+  ellipse(ctx, x, y, r, r);
+  ctx.fill();
+  ctx.fillStyle = '#080a1c';
+  ellipse(ctx, x + r * 0.12, y, slit ? r * 0.26 : r * 0.58, slit ? r * 0.82 : r * 0.62);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ellipse(ctx, x - r * 0.2, y - r * 0.36, r * 0.27, r * 0.27);
+  ctx.fill();
+}
+
+/** Fine ribs across a fin, from a root out to a run of points. */
+function rays(ctx: CanvasRenderingContext2D, look: Look, r: number, lines: number[][]): void {
+  if (look.flat) return;
+  ctx.strokeStyle = css(mixRGB(hexToRgb(look.body), NIGHT, 0.5), 0.45);
+  ctx.lineWidth = Math.max(0.35, r * 0.03);
+  ctx.beginPath();
+  for (const [x0, y0, x1, y1] of lines) {
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+  }
+  ctx.stroke();
+}
+
 /**
  * Draws a creature centered at the origin facing +x, sized from its collision radius.
  * Jellies are handled by drawJelly.
@@ -45,71 +111,143 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
   ctx.lineJoin = 'round';
   switch (def.shape) {
     case 'krill': {
-      ctx.fillStyle = rgba(look.body, a(0.9));
-      ellipse(ctx, 0, 0, r * 1.5, r * 0.6, Math.sin(t * 6) * 0.1);
-      ctx.fill();
-      ctx.strokeStyle = rgba(look.accent, a(0.7));
-      ctx.lineWidth = Math.max(0.6, r * 0.18);
+      // A glassy, jointed body curled round its lunch, swimming legs beating in a wave.
+      const curl = Math.sin(t * 6) * 0.1;
+      ctx.strokeStyle = rgba(look.accent, a(0.75));
+      ctx.lineWidth = Math.max(0.5, r * 0.12);
       ctx.beginPath();
-      for (let i = 0; i < 4; i++) {
-        const x = -r * 0.8 + i * r * 0.5;
-        const k = Math.sin(t * 14 + i) * r * 0.3;
-        ctx.moveTo(x, r * 0.3);
-        ctx.lineTo(x - r * 0.2 + k * 0.3, r * 0.95);
+      for (let i = 0; i < 6; i++) {
+        const x = -r * 0.9 + i * r * 0.36;
+        const k = Math.sin(t * 14 - i * 0.9) * r * 0.3;
+        ctx.moveTo(x, r * 0.25);
+        ctx.quadraticCurveTo(x - r * 0.05, r * 0.65, x - r * 0.25 + k * 0.6, r * 0.95);
       }
+      ctx.moveTo(r * 1.3, -r * 0.2);
+      ctx.quadraticCurveTo(r * 2, -r * 0.7, r * 2.3, -r * 0.2 + curl * r);
       ctx.stroke();
+      skin(ctx, look, r * 0.62, a(0.92));
+      ctx.beginPath();
+      ctx.moveTo(r * 1.5, -r * 0.05);
+      ctx.quadraticCurveTo(r * 0.9, -r * 0.62, 0, -r * 0.6);
+      ctx.quadraticCurveTo(-r * 1.0, -r * 0.5, -r * 1.45, r * (0.05 + curl));
+      ctx.lineTo(-r * 1.9, -r * (0.2 - curl));
+      ctx.lineTo(-r * 1.75, r * (0.45 + curl));
+      ctx.lineTo(-r * 1.3, r * (0.3 + curl));
+      ctx.quadraticCurveTo(-r * 0.4, r * 0.5, r * 0.4, r * 0.48);
+      ctx.quadraticCurveTo(r * 1.2, r * 0.4, r * 1.5, -r * 0.05);
+      ctx.fill();
       if (!look.flat) {
-        ctx.fillStyle = '#ffffff';
-        ellipse(ctx, r * 1.05, -r * 0.1, r * 0.22, r * 0.22);
+        rays(ctx, look, r * 1.6, [0, 1, 2, 3].map((i) => [-r * (0.05 + i * 0.32), -r * 0.52, -r * (0.18 + i * 0.32), r * 0.4]));
+        ctx.fillStyle = rgba(look.glow, 0.5);
+        ellipse(ctx, r * 0.25, 0, r * 0.36, r * 0.22);
         ctx.fill();
+        eye(ctx, r * 1.0, -r * 0.16, r * 0.24, '#fff6e8');
       }
       break;
     }
     case 'shrimp': {
       const flick = Math.sin(t * 8) * 0.15;
-      ctx.fillStyle = rgba(look.body, a(0.92));
-      for (let i = 0; i < 4; i++) {
-        const x = r * 0.7 - i * r * 0.55;
-        const y = Math.sin(i * 0.8 + flick) * r * 0.18 + i * i * r * 0.04;
-        ellipse(ctx, x, y, r * (0.62 - i * 0.08), r * (0.5 - i * 0.07));
-        ctx.fill();
-      }
-      ctx.beginPath();
-      ctx.moveTo(-r * 1.25, r * 0.35);
-      ctx.lineTo(-r * 1.9, r * 0.0 + flick * r);
-      ctx.lineTo(-r * 1.8, r * 0.8 + flick * r);
-      ctx.closePath();
-      ctx.fill();
       ctx.strokeStyle = rgba(look.accent, a(0.8));
-      ctx.lineWidth = Math.max(0.5, r * 0.08);
+      ctx.lineWidth = Math.max(0.45, r * 0.06);
       ctx.beginPath();
       ctx.moveTo(r * 1.1, -r * 0.2);
       ctx.quadraticCurveTo(r * 2.4, -r * 1.2, r * 3.2, -r * 0.6 + Math.sin(t * 3) * r * 0.3);
       ctx.moveTo(r * 1.1, -r * 0.1);
       ctx.quadraticCurveTo(r * 2.2, -r * 0.4, r * 3, r * 0.2 + Math.sin(t * 3 + 1) * r * 0.3);
+      for (let i = 0; i < 7; i++) {
+        const x = r * (0.75 - i * 0.28);
+        const k = Math.sin(t * 9 - i * 0.8) * r * 0.16;
+        ctx.moveTo(x, r * (0.28 + i * 0.05));
+        ctx.quadraticCurveTo(x + r * 0.08, r * (0.62 + i * 0.05), x - r * 0.12 + k, r * (0.82 + i * 0.05));
+      }
       ctx.stroke();
-      if (!look.flat) {
-        ctx.fillStyle = '#1a1030';
-        ellipse(ctx, r * 0.95, -r * 0.15, r * 0.14, r * 0.14);
+      // Tail fan, then plates overlapping forward to the head.
+      membrane(ctx, look, -r * 1.2, r * 0.45, r * 0.95);
+      for (const f of [-0.75, 0, 0.75]) {
+        ellipse(ctx, -r * 1.55, r * (0.45 + flick + f * 0.28), r * 0.46, r * 0.17, Math.PI + f * 0.55);
         ctx.fill();
       }
+      for (let i = 4; i >= 0; i--) {
+        const x = r * 0.55 - i * r * 0.42;
+        const y = Math.sin(i * 0.7 + flick) * r * 0.15 + i * i * r * 0.026;
+        const rx = r * (0.62 - i * 0.07);
+        const ry = r * (0.52 - i * 0.065);
+        ctx.save();
+        ctx.translate(x, y);
+        skin(ctx, look, ry, a(0.96));
+        ellipse(ctx, 0, 0, i ? rx : rx * 1.12, ry, i * 0.1);
+        ctx.fill();
+        if (!look.flat && i) {
+          ctx.strokeStyle = rgba('#2a0a18', 0.22);
+          ctx.lineWidth = Math.max(0.4, r * 0.05);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, rx, ry, i * 0.1, -1.1, 1.1);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      skin(ctx, look, r * 0.4);
+      ctx.beginPath();
+      ctx.moveTo(r * 0.9, -r * 0.42);
+      ctx.lineTo(r * 1.75, -r * 0.34);
+      ctx.lineTo(r * 1.05, -r * 0.05);
+      ctx.fill();
+      if (!look.flat) eye(ctx, r * 0.98, -r * 0.2, r * 0.17, '#3a1a3c');
       break;
     }
     case 'butterfly': {
+      // A sea butterfly: two rowing wings, thin as breath, either side of a coiled shell.
       const flap = Math.sin(t * 5);
-      ctx.fillStyle = rgba(look.accent, a(0.45));
-      ellipse(ctx, -r * 0.1, -r * 0.6, r * 0.6, r * (0.9 + flap * 0.35), -0.5 + flap * 0.3);
-      ctx.fill();
-      ellipse(ctx, -r * 0.1, r * 0.6, r * 0.6, r * (0.9 - flap * 0.35), 0.5 - flap * 0.3);
-      ctx.fill();
-      ctx.fillStyle = rgba(look.body, a(0.95));
-      ellipse(ctx, r * 0.2, 0, r * 0.5, r * 0.5);
+      for (const side of [-1, 1]) {
+        const lift = flap * side;
+        ctx.save();
+        ctx.translate(-r * 0.02, side * r * 0.2);
+        ctx.rotate(side * (0.42 - flap * 0.26));
+        const len = r * (1.62 - lift * 0.22);
+        if (look.flat) ctx.fillStyle = look.accent;
+        else {
+          const g = ctx.createLinearGradient(0, 0, 0, side * len);
+          g.addColorStop(0, rgba(look.accent, 0.75));
+          g.addColorStop(0.7, rgba(look.accent, 0.3));
+          g.addColorStop(1, rgba('#ffffff', 0.55));
+          ctx.fillStyle = g;
+        }
+        ctx.beginPath();
+        ctx.moveTo(r * 0.14, 0);
+        ctx.bezierCurveTo(r * 0.75, side * len * 0.35, r * 0.6, side * len, r * 0.02, side * len);
+        ctx.bezierCurveTo(-r * 0.6, side * len * 0.95, -r * 0.5, side * len * 0.35, -r * 0.14, 0);
+        ctx.fill();
+        if (!look.flat) {
+          ctx.strokeStyle = rgba('#ffffff', 0.3);
+          ctx.lineWidth = Math.max(0.35, r * 0.035);
+          ctx.beginPath();
+          for (const k of [-0.24, 0, 0.24]) {
+            ctx.moveTo(0, side * r * 0.1);
+            ctx.quadraticCurveTo(r * k * 1.4, side * len * 0.5, r * k * 1.3, side * len * 0.88);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      if (look.flat) ctx.fillStyle = look.body;
+      else {
+        const g = ctx.createRadialGradient(r * 0.02, -r * 0.2, r * 0.05, r * 0.15, 0, r * 0.56);
+        g.addColorStop(0, '#ffffff');
+        g.addColorStop(0.45, look.body);
+        g.addColorStop(1, css(mixRGB(hexToRgb(look.body), hexToRgb(look.accent), 0.75)));
+        ctx.fillStyle = g;
+      }
+      ellipse(ctx, r * 0.15, 0, r * 0.5, r * 0.5);
       ctx.fill();
       if (!look.flat) {
-        ctx.strokeStyle = rgba('#ffffff', 0.6);
-        ctx.lineWidth = Math.max(0.5, r * 0.08);
+        ctx.strokeStyle = css(mixRGB(hexToRgb(look.accent), NIGHT, 0.45), 0.55);
+        ctx.lineWidth = Math.max(0.45, r * 0.06);
         ctx.beginPath();
-        ctx.arc(r * 0.2, 0, r * 0.28, 0, Math.PI * 1.4);
+        for (let k = 0; k <= 22; k++) {
+          const ang = k * 0.42 - 0.6;
+          const rr = r * 0.045 * Math.exp(ang * 0.235);
+          ctx.lineTo(r * 0.15 + Math.cos(ang) * rr, Math.sin(ang) * rr);
+        }
         ctx.stroke();
       }
       break;
@@ -118,34 +256,54 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
     case 'minnow': {
       const long = def.shape === 'minnow' ? 1.25 : 1;
       const wag = Math.sin(t * (def.shape === 'minnow' ? 12 : 10)) * 0.35;
-      ctx.fillStyle = rgba(look.body, a(0.92));
+      const tail = -r * 0.8 * long;
+      // Forked tail and fins first, so the body sits over their roots.
+      membrane(ctx, look, tail, 0, r * 0.95);
       ctx.beginPath();
-      ctx.moveTo(r * 1.2 * long, 0);
-      ctx.quadraticCurveTo(r * 0.4, -r * 0.62, -r * 0.8 * long, -r * 0.12);
-      ctx.lineTo(-r * 1.5 * long, -r * 0.55 + wag * r * 0.4);
-      ctx.lineTo(-r * 1.35 * long, wag * r * 0.3);
-      ctx.lineTo(-r * 1.5 * long, r * 0.55 + wag * r * 0.4);
-      ctx.lineTo(-r * 0.8 * long, r * 0.12);
-      ctx.quadraticCurveTo(r * 0.4, r * 0.62, r * 1.2 * long, 0);
+      ctx.moveTo(tail + r * 0.12, -r * 0.13);
+      ctx.quadraticCurveTo(tail - r * 0.35, -r * 0.2 + wag * r * 0.2, tail - r * 0.82, -r * 0.62 + wag * r * 0.45);
+      ctx.quadraticCurveTo(tail - r * 0.5, wag * r * 0.3, tail - r * 0.82, r * 0.62 + wag * r * 0.45);
+      ctx.quadraticCurveTo(tail - r * 0.35, r * 0.2 + wag * r * 0.2, tail + r * 0.12, r * 0.13);
+      ctx.moveTo(r * 0.42, -r * 0.36);
+      ctx.quadraticCurveTo(r * 0.05, -r * 0.82, -r * 0.42, -r * 0.68);
+      ctx.lineTo(-r * 0.34, -r * 0.26);
+      ctx.moveTo(-r * 0.05, r * 0.3);
+      ctx.lineTo(-r * 0.5, r * 0.6);
+      ctx.lineTo(-r * 0.5, r * 0.2);
+      ctx.fill();
+      skin(ctx, look, r * 0.44, a(0.98));
+      ctx.beginPath();
+      ctx.moveTo(r * 1.2 * long, r * 0.02);
+      ctx.bezierCurveTo(r * 0.85 * long, -r * 0.42, r * 0.1, -r * 0.5, tail, -r * 0.13);
+      ctx.lineTo(tail, r * 0.13);
+      ctx.bezierCurveTo(r * 0.1, r * 0.48, r * 0.85 * long, r * 0.42, r * 1.2 * long, r * 0.02);
       ctx.fill();
       if (def.shape === 'minnow') {
-        ctx.strokeStyle = rgba(look.accent, a(0.85));
-        ctx.lineWidth = Math.max(0.6, r * 0.1);
+        ctx.strokeStyle = rgba(look.accent, a(0.9));
+        ctx.lineWidth = Math.max(0.6, r * 0.09);
         ctx.beginPath();
-        ctx.moveTo(r * 1.0, 0);
-        ctx.lineTo(-r * 0.9, 0);
+        ctx.moveTo(r * 0.72, r * 0.02);
+        ctx.quadraticCurveTo(0, -r * 0.06, -r * 0.95, 0);
         ctx.stroke();
-      } else {
-        ctx.fillStyle = rgba(look.accent, a(0.95));
+      } else if (!look.flat) {
         for (let i = 0; i < 4; i++) {
-          ellipse(ctx, r * 0.5 - i * r * 0.38, r * 0.22, r * 0.08, r * 0.08);
+          drawGlow(ctx, look.accent, r * 0.35 - i * r * 0.34, r * 0.17, r * 0.24, 0.55);
+          ctx.fillStyle = rgba(look.accent, 0.98);
+          ellipse(ctx, r * 0.35 - i * r * 0.34, r * 0.17, r * 0.075, r * 0.075);
           ctx.fill();
         }
       }
       if (!look.flat) {
-        ctx.fillStyle = '#0d1430';
-        ellipse(ctx, r * 0.72 * long, -r * 0.12, r * 0.12, r * 0.12);
+        // Gill cover, a paddling fin, and the eye.
+        ctx.strokeStyle = css(mixRGB(hexToRgb(look.body), NIGHT, 0.55), 0.5);
+        ctx.lineWidth = Math.max(0.4, r * 0.05);
+        ctx.beginPath();
+        ctx.arc(r * 0.72 * long, 0, r * 0.34, Math.PI * 0.72, Math.PI * 1.3);
+        ctx.stroke();
+        ctx.fillStyle = css(mixRGB(hexToRgb(look.body), PALE, 0.45), 0.75);
+        ellipse(ctx, r * 0.1, r * 0.16, r * 0.26, r * 0.1, 0.5 + Math.sin(t * 9) * 0.3);
         ctx.fill();
+        eye(ctx, r * 0.76 * long, -r * 0.1, r * 0.15, '#f4f0d8');
       }
       break;
     }
@@ -162,7 +320,7 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
         ctx.lineTo(Math.cos(ang) * (pr + len), Math.sin(ang) * (pr + len));
       }
       ctx.stroke();
-      ctx.fillStyle = rgba(look.body, a(0.95));
+      skin(ctx, look, pr, a(0.98));
       ellipse(ctx, 0, 0, pr, pr * (0.9 + pose.puffed * 0.1));
       ctx.fill();
       if (!look.flat) {
@@ -174,8 +332,12 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
           ellipse(ctx, -r * 0.4 + i * r * 0.2, -r * 0.35 + (i % 2) * r * 0.12, r * 0.07, r * 0.07);
           ctx.fill();
         }
-        ctx.fillStyle = '#1a1030';
-        ellipse(ctx, r * 0.55, -r * 0.2, r * 0.12, r * 0.12);
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ellipse(ctx, -r * 0.12, -r * 0.55, r * 0.38, r * 0.12, -0.15);
+        ctx.fill();
+        eye(ctx, r * 0.52, -r * 0.2, r * 0.19, '#ffe9a8');
+        ctx.fillStyle = css(mixRGB(hexToRgb(look.body), PALE, 0.4), 0.85);
+        ellipse(ctx, -r * 0.05, r * 0.08, r * 0.24, r * 0.13, 0.4 + Math.sin(t * 9) * 0.4);
         ctx.fill();
       }
       ctx.fillStyle = rgba(look.accent, a(0.8));
@@ -194,7 +356,14 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
         ctx.quadraticCurveTo(-r * 1.4, y0 * 2 + Math.sin(t * 5 + i) * r * 0.2, -r * (1.9 + (i % 2) * 0.3), y0 * 2.6 + Math.sin(t * 4 + i) * r * 0.3);
       }
       ctx.stroke();
-      ctx.fillStyle = rgba(look.body, a(0.35));
+      membrane(ctx, look, r * 0.6, 0, r);
+      ctx.beginPath();
+      ctx.moveTo(r * 1.05, -r * 0.1);
+      ctx.quadraticCurveTo(r * 0.75, -r * (0.95 + pulse * 0.08), r * 0.25, -r * 0.4);
+      ctx.lineTo(r * 0.25, r * 0.4);
+      ctx.quadraticCurveTo(r * 0.75, r * (0.95 + pulse * 0.08), r * 1.05, r * 0.1);
+      ctx.fill();
+      skin(ctx, look, r * 0.5, a(0.78));
       ctx.beginPath();
       ctx.moveTo(r * 1.3, 0);
       ctx.quadraticCurveTo(r * 0.6, -r * (0.55 + pulse * 0.05), -r * 0.75, -r * 0.32);
@@ -205,17 +374,21 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
       ctx.lineWidth = Math.max(0.6, r * 0.05);
       ctx.stroke();
       if (!look.flat) {
-        ctx.fillStyle = rgba(look.glow, 0.95);
-        ellipse(ctx, -r * 0.55, -r * 0.18, r * 0.13, r * 0.13);
-        ctx.fill();
-        ellipse(ctx, -r * 0.55, r * 0.18, r * 0.13, r * 0.13);
-        ctx.fill();
+        // Colour cells along the mantle, opening and closing.
+        ctx.fillStyle = rgba(look.accent, 0.7);
+        for (let i = 0; i < 9; i++) {
+          const k = r * (0.035 + 0.025 * Math.sin(t * 2.5 + i * 1.7));
+          ellipse(ctx, r * (0.85 - i * 0.16), Math.sin(i * 2.4) * r * 0.2, k, k);
+          ctx.fill();
+        }
+        eye(ctx, -r * 0.55, -r * 0.2, r * 0.16, look.glow);
+        eye(ctx, -r * 0.55, r * 0.2, r * 0.16, look.glow);
       }
       break;
     }
     case 'needlefin': {
       const wag = Math.sin(t * 7) * 0.25 * (1 - pose.alert * 0.7);
-      ctx.fillStyle = rgba(look.body, a(1));
+      skin(ctx, look, r * 0.44);
       ctx.beginPath();
       ctx.moveTo(r * 1.9, 0);
       ctx.lineTo(r * 1.2, -r * 0.16);
@@ -248,16 +421,20 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
           ctx.lineTo(x - r * 0.1, -r * 0.02);
         }
         ctx.stroke();
-        ctx.fillStyle = pose.alert > 0.1 ? '#ff5d5d' : '#f2f6ff';
-        ellipse(ctx, r * 1.05, -r * 0.08, r * 0.08, r * 0.08);
-        ctx.fill();
+        ctx.strokeStyle = css(NIGHT, 0.5);
+        ctx.lineWidth = Math.max(0.5, r * 0.025);
+        ctx.beginPath();
+        ctx.moveTo(r * 1.86, r * 0.01);
+        ctx.lineTo(r * 1.15, r * 0.05);
+        ctx.stroke();
+        eye(ctx, r * 1.05, -r * 0.08, r * 0.11, pose.alert > 0.1 ? '#ff5d5d' : '#f2f6ff', true);
       }
       break;
     }
     case 'eel': {
       const open = 0.25 + pose.alert * 0.55 + Math.sin(t * 2) * 0.05;
       // Tail as a tapering sine ribbon.
-      ctx.fillStyle = rgba(look.body, a(1));
+      skin(ctx, look, r * 0.55);
       ctx.beginPath();
       const segs = 14;
       const len = r * 3.4;
@@ -306,9 +483,7 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
             ctx.fill();
           }
         }
-        ctx.fillStyle = pose.alert > 0.1 ? '#ff6b8a' : '#b6c0ff';
-        ellipse(ctx, r * 0.3, -r * 0.42, r * 0.07, r * 0.07);
-        ctx.fill();
+        eye(ctx, r * 0.3, -r * 0.42, r * 0.1, pose.alert > 0.1 ? '#ff6b8a' : '#b6c0ff', true);
         ctx.fillStyle = rgba(look.glow, 0.9);
         ellipse(ctx, -len - r * 0.4, Math.sin(t * 3 - 5) * r * 0.35, r * 0.1, r * 0.1);
         ctx.fill();
@@ -317,7 +492,7 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
     }
     case 'angler': {
       const open = 0.15 + pose.alert * 0.5;
-      ctx.fillStyle = rgba(look.body, a(1));
+      skin(ctx, look, r * 0.9);
       ellipse(ctx, -r * 0.1, 0, r * 0.95, r * 0.85);
       ctx.fill();
       ctx.beginPath();
@@ -343,9 +518,17 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
           ctx.lineTo(x + r * 0.08, -r * 0.02 - open * r * 0.2 * (i / 4));
           ctx.fill();
         }
-        ctx.fillStyle = '#f7f2c8';
-        ellipse(ctx, r * 0.3, -r * 0.45, r * 0.09, r * 0.09);
+        // Warts and old scars over the hide, and a small paddling fin.
+        ctx.fillStyle = css(mixRGB(hexToRgb(look.body), PALE, 0.32), 0.45);
+        for (let i = 0; i < 9; i++) {
+          const k = r * (0.03 + ((i * 7) % 5) * 0.009);
+          ellipse(ctx, r * (-0.72 + ((i * 37) % 80) / 100), r * (-0.5 + ((i * 53) % 95) / 100), k, k);
+          ctx.fill();
+        }
+        membrane(ctx, look, -r * 0.35, r * 0.25, r * 0.5);
+        ellipse(ctx, -r * 0.5, r * 0.32, r * 0.3, r * 0.15, 0.5 + Math.sin(t * 5) * 0.3);
         ctx.fill();
+        eye(ctx, r * 0.3, -r * 0.45, r * 0.13, pose.alert > 0.1 ? '#ff8a6b' : '#f7f2c8');
       }
       // Lure stalk
       ctx.strokeStyle = rgba(look.body, a(1));
@@ -362,37 +545,64 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
       break;
     }
     case 'seahorse': {
-      const hue = look.flat ? null : (t * 40) % 360;
-      ctx.fillStyle = hue === null ? look.body : `hsla(${hue},95%,78%,0.95)`;
-      ctx.strokeStyle = hue === null ? look.body : `hsla(${(hue + 120) % 360},95%,75%,0.9)`;
-      ctx.lineWidth = Math.max(1, r * 0.3);
+      // Always upright, armoured in rings from crown to curled tail, its colours sliding along them.
+      const hueAt = (k: number, l: number) => (look.flat ? look.body : `hsl(${(t * 40 + k * 130) % 360},88%,${l}%)`);
       ctx.save();
-      ctx.rotate(-Math.PI / 2 + Math.sin(t * 1.5) * 0.1);
-      // Curled tail
+      ctx.rotate(Math.sin(t * 1.5) * 0.08);
+      const spine: [number, number, number][] = [];
+      for (let i = 0; i <= 26; i++) {
+        const k = i / 26;
+        // Down the belly's curve, then round and round into the tail.
+        if (k < 0.55) {
+          const q = k / 0.55;
+          spine.push([r * (0.05 + Math.sin(q * Math.PI) * 0.2 - q * 0.12), r * (-0.72 + q * 1.5), r * (0.24 + Math.sin(Math.min(1, q * 1.25) * Math.PI) * 0.2 - q * 0.06)]);
+        } else {
+          const q = (k - 0.55) / 0.45;
+          const ang = Math.PI + 0.1 - q * 5.4;
+          const rad = r * 0.4 * (1 - q * 0.68);
+          spine.push([r * 0.33 + Math.cos(ang) * rad, r * (0.86 + q * 0.12) - Math.sin(ang) * rad, r * (0.17 - q * 0.11)]);
+        }
+      }
+      membrane(ctx, look, -r * 0.2, -r * 0.1, r * 0.7);
       ctx.beginPath();
-      ctx.moveTo(-r * 0.2, r * 0.2);
-      ctx.quadraticCurveTo(-r * 0.6, r * 1.2, 0, r * 1.5);
-      ctx.quadraticCurveTo(r * 0.5, r * 1.6, r * 0.35, r * 1.25);
-      ctx.stroke();
-      ellipse(ctx, 0, -r * 0.2, r * 0.42, r * 0.7, 0.2);
+      ctx.moveTo(-r * 0.1, -r * 0.35);
+      ctx.quadraticCurveTo(-r * 0.85, -r * 0.45 + Math.sin(t * 14) * r * 0.08, -r * 0.6, r * 0.12);
+      ctx.lineTo(-r * 0.08, r * 0.22);
       ctx.fill();
-      ellipse(ctx, r * 0.15, -r * 1.0, r * 0.35, r * 0.3);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(r * 0.3, -r * 1.05);
-      ctx.lineTo(r * 1.05, -r * 0.85);
-      ctx.lineTo(r * 0.35, -r * 0.8);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(-r * 0.35, -r * 0.4);
-      ctx.lineTo(-r * 0.8, -r * 0.2 + Math.sin(t * 12) * r * 0.1);
-      ctx.lineTo(-r * 0.4, r * 0.05);
-      ctx.fill();
-      if (!look.flat) {
-        ctx.fillStyle = '#1a1030';
-        ellipse(ctx, r * 0.25, -r * 1.05, r * 0.08, r * 0.08);
+      for (let i = spine.length - 1; i >= 0; i--) {
+        const [x, y, w] = spine[i];
+        const k = i / 26;
+        ctx.fillStyle = hueAt(k, 42);
+        ellipse(ctx, x, y, w * 1.08, w);
+        ctx.fill();
+        if (look.flat) continue;
+        ctx.fillStyle = hueAt(k, 68);
+        ellipse(ctx, x + w * 0.12, y - w * 0.1, w * 0.78, w * 0.66);
+        ctx.fill();
+        ctx.fillStyle = hueAt(k, 86);
+        ellipse(ctx, x + w * 0.24, y - w * 0.24, w * 0.34, w * 0.24);
         ctx.fill();
       }
+      // Head: crest, cheek and a long pipe of a snout.
+      ctx.fillStyle = hueAt(0.02, 52);
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.3, -r * 0.95);
+      ctx.lineTo(-r * 0.36, -r * 1.42);
+      ctx.lineTo(-r * 0.12, -r * 1.24);
+      ctx.lineTo(r * 0.0, -r * 1.5);
+      ctx.lineTo(r * 0.16, -r * 1.2);
+      ctx.lineTo(r * 0.3, -r * 0.95);
+      ctx.fill();
+      ctx.fillStyle = hueAt(0, 66);
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.28, -r * 0.7);
+      ctx.bezierCurveTo(-r * 0.42, -r * 1.3, r * 0.2, -r * 1.36, r * 0.42, -r * 1.02);
+      ctx.lineTo(r * 1.02, -r * 0.86);
+      ctx.lineTo(r * 1.0, -r * 0.68);
+      ctx.lineTo(r * 0.4, -r * 0.72);
+      ctx.quadraticCurveTo(r * 0.12, -r * 0.46, -r * 0.28, -r * 0.7);
+      ctx.fill();
+      if (!look.flat) eye(ctx, r * 0.16, -r * 0.98, r * 0.15, '#fff2c8');
       ctx.restore();
       break;
     }
@@ -406,7 +616,7 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
         ctx.quadraticCurveTo(r * 1.1, y0 * 2 + Math.sin(t * 3 + i) * r * 0.1, r * 1.35, y0 * 3);
       }
       ctx.stroke();
-      ctx.fillStyle = rgba(look.body, a(1));
+      skin(ctx, look, r * 0.9);
       ellipse(ctx, -r * 0.1, 0, r * 0.9, r * 0.9);
       ctx.fill();
       if (!look.flat) {
@@ -431,15 +641,24 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
           ctx.lineTo(-r * 0.1 + Math.cos(ang) * rr, Math.sin(ang) * rr);
         }
         ctx.stroke();
-        ctx.fillStyle = '#2a1a08';
-        ellipse(ctx, r * 0.55, -r * 0.25, r * 0.08, r * 0.08);
-        ctx.fill();
+        eye(ctx, r * 0.58, -r * 0.22, r * 0.13, '#ffe2a3');
       }
       break;
     }
     case 'ray': {
       const flap = Math.sin(t * 1.6);
-      ctx.fillStyle = rgba(look.body, a(0.55));
+      if (look.flat) ctx.fillStyle = look.body;
+      else {
+        // Thick through the middle, thinning to glass at the wingtips.
+        const g = ctx.createLinearGradient(0, -r * 1.4, 0, r * 1.4);
+        const c = hexToRgb(look.body);
+        g.addColorStop(0, css(c, 0.4));
+        g.addColorStop(0.36, css(mixRGB(c, NIGHT, 0.3), 0.85));
+        g.addColorStop(0.47, css(mixRGB(c, PALE, 0.35), 0.95));
+        g.addColorStop(0.6, css(mixRGB(c, NIGHT, 0.35), 0.85));
+        g.addColorStop(1, css(c, 0.4));
+        ctx.fillStyle = g;
+      }
       ctx.beginPath();
       ctx.moveTo(r * 0.9, 0);
       ctx.quadraticCurveTo(r * 0.3, -r * 0.3, -r * 0.1, -r * (1.3 + flap * 0.25));
@@ -455,7 +674,14 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
       ctx.quadraticCurveTo(-r * 1.5, Math.sin(t * 2) * r * 0.2, -r * 2.2, Math.sin(t * 2 + 1) * r * 0.3);
       ctx.stroke();
       if (!look.flat) {
-        ctx.fillStyle = rgba(look.accent, 0.8);
+        rays(ctx, look, r, [-1, 1].flatMap((side) => [0.3, 0.55, 0.8].map((k) => [r * 0.35, side * r * 0.12, -r * (0.42 - k * 0.42), side * r * 1.15 * k])));
+        ctx.fillStyle = rgba(look.accent, 0.7);
+        for (let i = 0; i < 10; i++) {
+          const side = i % 2 ? 1 : -1;
+          ellipse(ctx, r * (0.3 - (i % 5) * 0.13), side * r * (0.26 + ((i * 3) % 5) * 0.14), r * 0.035, r * 0.035);
+          ctx.fill();
+        }
+        ctx.fillStyle = rgba(look.accent, 0.95);
         ellipse(ctx, r * 0.6, -r * 0.18, r * 0.05, r * 0.05);
         ctx.fill();
         ellipse(ctx, r * 0.6, r * 0.18, r * 0.05, r * 0.05);
@@ -477,7 +703,7 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
     case 'moray': {
       // Thick spotted body trailing back into the reef, big hinged jaw up front.
       const open = 0.12 + pose.alert * 0.45 + Math.sin(t * 1.6) * 0.04;
-      ctx.fillStyle = rgba(look.body, a(1));
+      skin(ctx, look, r * 0.52);
       ctx.beginPath();
       const segs = 10;
       const len = r * 2.6;
@@ -525,15 +751,13 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
           ctx.lineTo(jx + r * 0.1, -r * open * 0.3 * (i / 3) - r * 0.02);
           ctx.fill();
         }
-        ctx.fillStyle = pose.alert > 0.1 ? '#ff5d5d' : '#f2f6c8';
-        ellipse(ctx, r * 0.55, -r * 0.3, r * 0.08, r * 0.08);
-        ctx.fill();
+        eye(ctx, r * 0.55, -r * 0.3, r * 0.11, pose.alert > 0.1 ? '#ff5d5d' : '#f2f6c8', true);
       }
       break;
     }
     case 'razorfin': {
       const wag = Math.sin(t * 13) * 0.3;
-      ctx.fillStyle = rgba(look.body, a(1));
+      skin(ctx, look, r * 0.62);
       ctx.beginPath();
       ctx.moveTo(r * 1.2, r * 0.05);
       ctx.lineTo(r * 0.7, -r * 0.4);
@@ -561,15 +785,19 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
         ctx.lineTo(r * 1.0, r * 0.22);
         ctx.lineTo(r * 0.9, r * 0.1);
         ctx.fill();
-        ctx.fillStyle = pose.alert > 0.1 ? '#ffe066' : '#1a1030';
-        ellipse(ctx, r * 0.7, -r * 0.08, r * 0.1, r * 0.1);
-        ctx.fill();
+        rays(ctx, look, r * 1.4, [[r * 0.32, -r * 0.4, r * 0.29, -r * 0.76], [-r * 0.16, -r * 0.36, -r * 0.19, -r * 0.66], [-r * 0.95, 0, -r * 1.32, -r * 0.42 + wag * r * 0.4], [-r * 0.95, 0, -r * 1.32, r * 0.42 + wag * r * 0.4]]);
+        ctx.strokeStyle = css(NIGHT, 0.45);
+        ctx.lineWidth = Math.max(0.5, r * 0.04);
+        ctx.beginPath();
+        ctx.arc(r * 0.72, 0, r * 0.4, Math.PI * 0.75, Math.PI * 1.25);
+        ctx.stroke();
+        eye(ctx, r * 0.7, -r * 0.1, r * 0.13, pose.alert > 0.1 ? '#ffe066' : '#dfe6f4', true);
       }
       break;
     }
     case 'shark': {
       const wag = Math.sin(t * 5) * 0.2 * (1 - pose.alert * 0.6);
-      ctx.fillStyle = rgba(look.body, a(1));
+      skin(ctx, look, r * 0.5);
       ctx.beginPath();
       ctx.moveTo(r * 1.4, r * 0.05);
       ctx.quadraticCurveTo(r * 1.1, -r * 0.4, r * 0.2, -r * 0.42);
@@ -600,15 +828,33 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
           ctx.lineTo(r * (0.5 - i * 0.1), r * 0.15);
         }
         ctx.stroke();
-        ctx.fillStyle = pose.alert > 0.1 ? '#ff5d5d' : '#cfe8ff';
-        ellipse(ctx, r * 0.9, -r * 0.14, r * 0.07, r * 0.07);
+        // A near fin over the flank, and the long mouth.
+        ctx.fillStyle = css(mixRGB(hexToRgb(look.body), NIGHT, 0.35));
+        ctx.beginPath();
+        ctx.moveTo(r * 0.42, r * 0.14);
+        ctx.quadraticCurveTo(r * 0.12, r * 0.3, -r * 0.18, r * 0.78);
+        ctx.quadraticCurveTo(r * 0.02, r * 0.4, r * 0.1, r * 0.18);
         ctx.fill();
+        ctx.strokeStyle = css(NIGHT, 0.6);
+        ctx.lineWidth = Math.max(0.6, r * 0.03);
+        ctx.beginPath();
+        ctx.moveTo(r * 1.24, r * 0.16);
+        ctx.quadraticCurveTo(r * 1.0, r * 0.14, r * 0.8, r * 0.24);
+        ctx.stroke();
+        eye(ctx, r * 0.92, -r * 0.13, r * 0.085, pose.alert > 0.1 ? '#ff5d5d' : '#cfe8ff', true);
       }
       break;
     }
     case 'comb': {
       // Comb jelly: a glassy lobe, its eight comb rows breaking light into travelling rainbows.
-      ctx.fillStyle = rgba(look.body, a(0.32));
+      if (look.flat) ctx.fillStyle = look.body;
+      else {
+        const g = ctx.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.1, 0, 0, r * 1.25);
+        g.addColorStop(0, rgba('#ffffff', 0.4));
+        g.addColorStop(0.5, rgba(look.body, 0.16));
+        g.addColorStop(1, rgba(look.body, 0.55));
+        ctx.fillStyle = g;
+      }
       ellipse(ctx, 0, 0, r * 1.25, r * 0.85);
       ctx.fill();
       ctx.strokeStyle = rgba(look.body, a(0.55));
@@ -636,8 +882,7 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
       // A great whale: a long, gentle body with pleated throat, long pectoral fins and a lit flank.
       const beat = Math.sin(t * 0.9);
       const tail = beat * r * 0.12;
-      const body = rgba(look.body, a(1));
-      ctx.fillStyle = body;
+      skin(ctx, look, r * 0.52);
       ctx.beginPath();
       ctx.moveTo(r * 1.35, r * 0.05);
       ctx.bezierCurveTo(r * 1.3, -r * 0.42, r * 0.4, -r * 0.5, -r * 0.4, -r * 0.3);
@@ -680,9 +925,7 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
           ellipse(ctx, x, y, r * 0.02, r * 0.02);
           ctx.fill();
         }
-        ctx.fillStyle = '#0a1830';
-        ellipse(ctx, r * 0.95, -r * 0.05, r * 0.035, r * 0.03);
-        ctx.fill();
+        eye(ctx, r * 0.95, -r * 0.05, r * 0.036, '#9fc4d8');
       }
       break;
     }
@@ -703,7 +946,7 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
           ctx.lineTo(lx + r * 0.32 + k, r * 0.95);
         }
         ctx.stroke();
-        ctx.fillStyle = rgba(look.body, a(1));
+        skin(ctx, look, r * 0.4);
         ellipse(ctx, r * 0.55, r * 0.1, r * 0.38, r * 0.28);
         ctx.fill();
         // Claws.
@@ -712,11 +955,8 @@ export function drawCreatureShape(ctx: CanvasRenderingContext2D, def: SpeciesDef
         ctx.ellipse(r * 0.95, r * 0.3, r * 0.2, r * 0.14, 0.3, 0, TAU);
         ctx.fill();
         if (!look.flat) {
-          ctx.fillStyle = '#1a1020';
-          ellipse(ctx, r * 0.78, -r * 0.22, r * 0.07, r * 0.07);
-          ctx.fill();
-          ellipse(ctx, r * 0.66, -r * 0.24, r * 0.06, r * 0.06);
-          ctx.fill();
+          eye(ctx, r * 0.8, -r * 0.24, r * 0.1, '#ffe9c8');
+          eye(ctx, r * 0.62, -r * 0.26, r * 0.09, '#ffe9c8');
         }
       }
       // The shell.
